@@ -147,6 +147,21 @@ export function PortfolioPage() {
               label="Estimated Recoverable Exit Value"
               value={formatUsd(walletReport.liquidationSummary.estimatedExitValueUsd)}
               subValue={`Verified pool coverage: ${formatUsd(walletReport.liquidationSummary.verifiedPaperValueUsd)}`}
+              meter={
+                walletReport.liquidationSummary.totalPaperValueUsd > 0
+                  ? {
+                      pct:
+                        (walletReport.liquidationSummary.estimatedExitValueUsd /
+                          walletReport.liquidationSummary.totalPaperValueUsd) *
+                        100,
+                      caption: `${(
+                        (walletReport.liquidationSummary.estimatedExitValueUsd /
+                          walletReport.liquidationSummary.totalPaperValueUsd) *
+                        100
+                      ).toFixed(1)}% of paper value is sellable`,
+                    }
+                  : null
+              }
               accent="emerald"
               tooltip="Estimated USD proceeds if positions were exited across discovered Solana DEX pools using one-sided counter-asset reserves."
             />

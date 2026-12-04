@@ -304,7 +304,7 @@ export function HoldingDetailPage() {
       >
         <div className="space-y-2.5">
           <div className="text-sm font-semibold text-[#EEF2F6]">{why.headline}</div>
-          <ul className="space-y-2 text-xs text-[#C6D0DC] leading-relaxed">
+          <ul className="bs-stagger space-y-2 text-xs text-[#C6D0DC] leading-relaxed">
             {why.statements.map((st, idx) => (
               <li key={idx} className="pl-3 border-l-2 border-[#253243]">
                 <CitedText

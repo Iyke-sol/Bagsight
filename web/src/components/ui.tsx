@@ -36,6 +36,96 @@ export function CoinGeckoAttribution({ className = '' }: { className?: string })
   );
 }
 
+/** True when the visitor asked the OS for reduced motion. */
+function prefersReducedMotion(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+}
+
+/**
+ * Terminal-style "decode": when the text changes, its digits flicker through random digits and
+ * lock in left to right (~650ms). Punctuation, currency signs and letters never change, so the
+ * shape of the value is stable and nothing shifts. Shows the real value immediately under
+ * reduced motion, and the final text is always exactly `text`.
+ */
+export function DecodeText({ text, durationMs = 650 }: { text: string; durationMs?: number }) {
+  const [shown, setShown] = useState(text);
+  React.useEffect(() => {
+    if (prefersReducedMotion() || !/\d/.test(text)) {
+      setShown(text);
+      return;
+    }
+    const chars = [...text];
+    const digitIdx = chars.map((c, i) => (/\d/.test(c) ? i : -1)).filter((i) => i >= 0);
+    const started = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - started) / durationMs);
+      const locked = Math.floor(p * digitIdx.length);
+      const out = [...chars];
+      digitIdx.forEach((ci, k) => {
+        if (k >= locked) out[ci] = String(Math.floor(Math.random() * 10));
+      });
+      setShown(out.join(''));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else setShown(text);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [text, durationMs]);
+  return (
+    <span aria-label={text}>
+      <span aria-hidden="true">{shown}</span>
+    </span>
+  );
+}
+
+/**
+ * The product in one sentence: what the wallet is worth on paper vs what it could realistically
+ * be sold for, with the sellable share as a bar. Numbers decode in; the bar fills from zero.
+ */
+export function ExitHeadline({
+  paperUsd,
+  exitUsd,
+  label,
+}: {
+  paperUsd: number;
+  exitUsd: number;
+  label?: string | null;
+}) {
+  if (!(paperUsd > 0)) return null;
+  const pct = Math.max(0, Math.min(100, (exitUsd / paperUsd) * 100));
+  const fmt = (v: number) =>
+    v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: v >= 1000 ? 0 : 2 });
+  const tone = pct < 50 ? 'text-red-300' : pct < 90 ? 'text-amber-300' : 'text-emerald-300';
+  const bar = pct < 50 ? 'bg-red-400' : pct < 90 ? 'bg-amber-400' : 'bg-emerald-400';
+  return (
+    <section className="bs-card relative overflow-hidden bg-[#0E1217] border border-[#1C232D] rounded-md px-5 py-5 sm:px-6">
+      <div className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#6E7B8F]">
+        {label ? `${label} · ` : ''}Paper value vs exit value
+      </div>
+      <p className="mt-2 text-xl sm:text-2xl font-semibold leading-snug text-[#C6D0DC]">
+        Worth{' '}
+        <span className="font-mono tabular-nums text-[#EEF2F6]">
+          <DecodeText text={fmt(paperUsd)} />
+        </span>{' '}
+        on paper.{' '}
+        <span className="whitespace-nowrap">Realistically sellable for</span>{' '}
+        <span className={`font-mono tabular-nums ${tone}`}>
+          <DecodeText text={fmt(exitUsd)} durationMs={900} />
+        </span>
+        .
+      </p>
+      <div className="mt-4 h-1.5 rounded-full bg-[#1A222D] overflow-hidden" aria-hidden="true">
+        <div className={`bs-fill h-full rounded-full ${bar}`} style={{ width: `${pct}%` }} />
+      </div>
+      <div className="mt-1.5 flex justify-between text-[10px] font-mono uppercase tracking-wider text-[#6E7B8F]">
+        <span>{pct.toFixed(1)}% sellable at current pool depth</span>
+        <CoinGeckoAttribution />
+      </div>
+    </section>
+  );
+}
+
 export function Panel({
   title,
   subtitle,
@@ -56,7 +146,7 @@ export function Panel({
 }) {
   // On phones the header's right-hand controls wrap under the title instead of widening the page.
   return (
-    <section className={`bg-[#0E1217] border border-[#1C232D] rounded-md ${className}`}>
+    <section className={`bs-card bg-[#0E1217] border border-[#1C232D] rounded-md ${className}`}>
       {(title || right) && (
         <header className="px-4 py-3 border-b border-[#1C232D] flex flex-wrap items-start sm:items-center justify-between gap-x-3 gap-y-2">
           <div className="min-w-0 flex-1 basis-48">
@@ -83,6 +173,7 @@ export function MetricCard({
   deltaPct,
   tooltip,
   accent = 'default',
+  meter,
 }: {
   label: string;
   value: React.ReactNode;
@@ -90,6 +181,8 @@ export function MetricCard({
   deltaPct?: number | null;
   tooltip?: string;
   accent?: 'default' | 'emerald' | 'amber' | 'red';
+  /** Optional 0–100 bar under the value (e.g. exit value as % of paper value). */
+  meter?: { pct: number; caption: string } | null;
 }) {
   const borderAccent =
     accent === 'emerald'
@@ -101,13 +194,15 @@ export function MetricCard({
           : '';
 
   return (
-    <div className={`bg-[#0E1217] border border-[#1C232D] rounded-md p-3.5 ${borderAccent}`}>
+    <div className={`bs-card bg-[#0E1217] border border-[#1C232D] rounded-md p-3.5 ${borderAccent}`}>
       <div className="flex items-center justify-between gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7A8799]">
         <span>{label}</span>
         {tooltip && <TooltipInfo text={tooltip} />}
       </div>
-      <div className="mt-1.5 flex items-baseline gap-2">
-        <span className="text-xl font-semibold font-mono tabular-nums text-[#EEF2F6]">{value}</span>
+      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 min-w-0">
+        <span className="min-w-0 [overflow-wrap:anywhere] text-xl xl:text-lg 2xl:text-xl font-semibold font-mono tabular-nums text-[#EEF2F6]">
+          {typeof value === 'string' || typeof value === 'number' ? <DecodeText text={String(value)} /> : value}
+        </span>
         {deltaPct !== undefined && deltaPct !== null && Number.isFinite(deltaPct) && (
           <span
             className={`text-xs font-mono tabular-nums ${
@@ -120,6 +215,27 @@ export function MetricCard({
         )}
       </div>
       {subValue && <div className="mt-1 text-xs text-[#7A8799] font-mono">{subValue}</div>}
+      {meter && Number.isFinite(meter.pct) && (
+        <div className="mt-2.5">
+          <div
+            className="h-1 rounded-full bg-[#1A222D] overflow-hidden"
+            role="meter"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(meter.pct)}
+            aria-label={meter.caption}
+          >
+            <div
+              key={Math.round(meter.pct * 10)}
+              className={`bs-fill h-full rounded-full ${
+                accent === 'red' ? 'bg-red-400' : accent === 'amber' ? 'bg-amber-400' : 'bg-emerald-400'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, meter.pct))}%` }}
+            />
+          </div>
+          <div className="mt-1 text-[10px] font-mono uppercase tracking-wider text-[#6E7B8F]">{meter.caption}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -191,7 +307,7 @@ export function LoadingSteps({ title, steps, stepMs = 2200 }: { title: string; s
   }, []);
   const current = Math.min(Math.floor(elapsed / stepMs), steps.length - 1);
   return (
-    <div className="bg-[#0E1217] border border-[#1C232D] rounded-md p-5" role="status" aria-live="polite">
+    <div className="bs-scanline bg-[#0E1217] border border-[#1C232D] rounded-md p-5" role="status" aria-live="polite">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-medium text-[#E6EAEF]">
           <Loader2 className="w-4 h-4 animate-spin text-emerald-400" aria-hidden="true" />
@@ -224,7 +340,7 @@ export function LoadingSteps({ title, steps, stepMs = 2200 }: { title: string; s
 }
 
 export function Skeleton({ className = 'h-4 w-full' }: { className?: string }) {
-  return <div className={`animate-pulse bg-[#18202B] rounded ${className}`} />;
+  return <div className={`bs-skeleton rounded ${className}`} />;
 }
 
 export function SetupNotice({
@@ -403,8 +519,8 @@ export function EvidenceDrawer({
 }) {
   if (!packet) return null;
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60">
-      <div className="w-full max-w-lg bg-[#0C1015] border-l border-[#1E2632] h-full flex flex-col shadow-2xl">
+    <div className="bs-backdrop fixed inset-0 z-50 flex justify-end bg-black/60">
+      <div className="bs-drawer w-full max-w-lg bg-[#0C1015] border-l border-[#1E2632] h-full flex flex-col shadow-2xl">
         <div className="px-4 py-3.5 border-b border-[#1E2632] flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -434,9 +550,10 @@ export function EvidenceDrawer({
             return (
               <div
                 key={item.id}
+                ref={active ? (el) => el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) : undefined}
                 className={`p-3 rounded border text-xs ${
                   active
-                    ? 'bg-emerald-950/25 border-emerald-500/50'
+                    ? 'bs-flash bg-emerald-950/25 border-emerald-500/50'
                     : 'bg-[#10151C] border-[#1C232D]'
                 }`}
               >

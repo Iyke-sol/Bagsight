@@ -92,9 +92,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex items-center justify-between gap-2.5 px-2.5 py-2 rounded text-xs font-medium transition-colors ${
+                  `relative flex items-center justify-between gap-2.5 px-2.5 py-2 rounded text-xs font-medium transition-colors duration-150 ${
                     isActive
-                      ? 'bg-[#141C25] text-emerald-300 border border-[#233040]'
+                      ? "bg-[#141C25] text-emerald-300 border border-[#233040] before:content-[''] before:absolute before:-left-2 before:top-1.5 before:bottom-1.5 before:w-[2px] before:rounded-full before:bg-emerald-400 before:shadow-[0_0_10px_rgba(52,211,153,0.85)]"
                       : 'text-[#94A0B2] hover:text-[#E6EAEF] hover:bg-[#11161E] border border-transparent'
                   }`
                 }
@@ -119,7 +119,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center justify-between">
               <span className="text-[#6E7B8F]">CoinGecko Pro</span>
               <span className="inline-flex items-center gap-1.5 font-mono text-[10px]">
-                <span className={`w-1.5 h-1.5 rounded-full ${cgConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${cgConnected ? 'bs-live bg-emerald-400 text-emerald-400' : 'bg-amber-400'}`} />
                 <span className={cgConnected ? 'text-emerald-400' : 'text-amber-400'}>
                   {cgConnected ? 'CONNECTED' : 'SETUP REQ'}
                 </span>
@@ -128,7 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex items-center justify-between">
               <span className="text-[#6E7B8F]">PostgreSQL</span>
               <span className="inline-flex items-center gap-1.5 font-mono text-[10px]">
-                <span className={`w-1.5 h-1.5 rounded-full ${dbConnected ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                <span className={`w-1.5 h-1.5 rounded-full ${dbConnected ? 'bs-live bg-emerald-400 text-emerald-400' : 'bg-slate-500'}`} />
                 <span className={dbConnected ? 'text-[#B8C4D4]' : 'text-[#6E7B8F]'}>
                   {dbConnected ? 'ACTIVE' : 'OFFLINE'}
                 </span>
@@ -183,7 +183,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main viewport */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
+      <div className="relative flex-1 flex flex-col min-w-0 overflow-x-clip">
+        <div aria-hidden="true" className="bs-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[520px]" />
         <header className="h-14 px-4 lg:px-6 border-b border-[#1C232D] bg-[#0B0E13]/90 flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0 shrink-0 sm:shrink">
             <button
@@ -251,13 +252,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               to="/settings"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#121720] border border-[#222B38] text-[11px] font-mono text-[#94A0B2] hover:text-[#E6EAEF]"
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${cgConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+              <span className={`w-1.5 h-1.5 rounded-full ${cgConnected ? 'bs-live bg-emerald-400 text-emerald-400' : 'bg-amber-400'}`} />
               <span className="hidden sm:inline">{cgConnected ? 'API Live' : 'Configure API'}</span>
             </Link>
           </div>
         </header>
 
-        <main className="flex-1 p-4 lg:p-6 max-w-[1560px] w-full mx-auto space-y-5">{children}</main>
+        <main key={location.pathname} className="bs-page relative flex-1 p-4 lg:p-6 max-w-[1560px] w-full mx-auto space-y-5">
+          {children}
+        </main>
 
         <footer className="px-4 lg:px-6 py-3 border-t border-[#1C232D] bg-[#0B0E13] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#556274]">
           <span>Informational analytics only. Not financial advice or trade execution.</span>

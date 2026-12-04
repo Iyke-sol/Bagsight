@@ -36,6 +36,213 @@
   }
 }
 
+/* =============================================================================
+   Motion system — "precise data terminal" (see DESIGN.md › Motion)
+   Fast, ease-out, no bounce. Every animation is tied to data arriving or changing.
+   All of it is disabled under prefers-reduced-motion.
+   ========================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-fast: 160ms;
+  --dur-base: 420ms;
+  --dur-slow: 700ms;
+}
+
+/* Content enters by rising 8px out of a slight blur, staggered top-to-bottom. */
+@keyframes bs-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+.bs-stagger > * {
+  animation: bs-enter var(--dur-base) var(--ease-out) both;
+}
+.bs-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.bs-stagger > *:nth-child(2) { animation-delay: 50ms; }
+.bs-stagger > *:nth-child(3) { animation-delay: 100ms; }
+.bs-stagger > *:nth-child(4) { animation-delay: 150ms; }
+.bs-stagger > *:nth-child(5) { animation-delay: 200ms; }
+.bs-stagger > *:nth-child(6) { animation-delay: 250ms; }
+.bs-stagger > *:nth-child(7) { animation-delay: 300ms; }
+.bs-stagger > *:nth-child(n + 8) { animation-delay: 350ms; }
+
+/* Pages: each top-level section of the page cascades in (main > page root > sections). */
+.bs-page > * > * {
+  animation: bs-enter var(--dur-base) var(--ease-out) both;
+}
+.bs-page > * > *:nth-child(2) { animation-delay: 60ms; }
+.bs-page > * > *:nth-child(3) { animation-delay: 120ms; }
+.bs-page > * > *:nth-child(4) { animation-delay: 180ms; }
+.bs-page > * > *:nth-child(5) { animation-delay: 240ms; }
+.bs-page > * > *:nth-child(n + 6) { animation-delay: 300ms; }
+
+/* Metric-card rows: cards inside a page-level grid cascade left to right. */
+.bs-page > * > .grid > * {
+  animation: bs-enter var(--dur-base) var(--ease-out) both;
+}
+.bs-page > * > .grid > *:nth-child(2) { animation-delay: 70ms; }
+.bs-page > * > .grid > *:nth-child(3) { animation-delay: 140ms; }
+.bs-page > * > .grid > *:nth-child(4) { animation-delay: 210ms; }
+.bs-page > * > .grid > *:nth-child(n + 5) { animation-delay: 280ms; }
+
+/* Cards in a grid cascade in left-to-right too. */
+.bs-cascade > * {
+  animation: bs-enter var(--dur-base) var(--ease-out) both;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+/* Interactive panels/cards: a hairline emerald edge lights up on hover. */
+.bs-card {
+  transition:
+    border-color var(--dur-fast) ease-out,
+    box-shadow var(--dur-fast) ease-out,
+    transform var(--dur-fast) ease-out;
+}
+.bs-card:hover {
+  border-color: rgb(16 185 129 / 0.28);
+  box-shadow:
+    0 0 0 1px rgb(16 185 129 / 0.06),
+    0 8px 24px -12px rgb(16 185 129 / 0.18);
+}
+
+/* Scanning line: a thin emerald sweep across loading surfaces. */
+@keyframes bs-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+.bs-scanline {
+  position: relative;
+  overflow: hidden;
+}
+.bs-scanline::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto auto 0;
+  height: 1px;
+  width: 25%;
+  background: linear-gradient(90deg, transparent, rgb(52 211 153 / 0.9), transparent);
+  animation: bs-scan 1.6s var(--ease-out) infinite;
+}
+
+/* Skeleton shimmer (replaces the generic opacity pulse). */
+@keyframes bs-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.bs-skeleton {
+  background: linear-gradient(90deg, #151b24 25%, #1e2733 50%, #151b24 75%);
+  background-size: 200% 100%;
+  animation: bs-shimmer 1.4s linear infinite;
+}
+
+/* Live status: a ring that radiates from the dot, like a heartbeat on a feed. */
+@keyframes bs-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  80%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+.bs-live {
+  position: relative;
+}
+.bs-live::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: bs-ping 2.2s var(--ease-out) infinite;
+}
+
+/* Meter fill: bars grow from zero to their value. */
+@keyframes bs-fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+.bs-fill {
+  transform-origin: left center;
+  animation: bs-fill var(--dur-slow) var(--ease-out) both;
+  animation-delay: 150ms;
+}
+
+/* Drawer: slides in from the right over a fading backdrop. */
+@keyframes bs-drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+@keyframes bs-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.bs-drawer {
+  animation: bs-drawer-in var(--dur-base) var(--ease-out) both;
+}
+.bs-backdrop {
+  animation: bs-fade-in var(--dur-fast) ease-out both;
+}
+
+/* A receipt that was just selected flashes once so the eye finds it. */
+@keyframes bs-flash {
+  0% {
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgb(16 185 129 / 0);
+  }
+}
+.bs-flash {
+  animation: bs-flash 900ms var(--ease-out) 2;
+}
+
+/* Background: a faint engineering grid that fades out toward the bottom. */
+.bs-grid-bg {
+  background-image:
+    linear-gradient(rgb(148 163 184 / 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(148 163 184 / 0.045) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: linear-gradient(to bottom, black 0, black 40%, transparent 85%);
+  -webkit-mask-image: linear-gradient(to bottom, black 0, black 40%, transparent 85%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  .bs-scanline::after,
+  .bs-live::after {
+    display: none;
+  }
+}
+
 /* Subtle institutional scrollbar */
 ::-webkit-scrollbar {
   width: 6px;

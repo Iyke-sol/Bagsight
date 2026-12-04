@@ -280,7 +280,7 @@ export function AgentPage() {
 
                 {/* Validated Statements */}
                 {turn.statements.length > 0 ? (
-                  <div className="space-y-2.5 text-[#D5DCE6] leading-relaxed">
+                  <div className="bs-stagger space-y-2.5 text-[#D5DCE6] leading-relaxed">
                     {turn.statements.map((st, idx) => (
                       <p key={idx} className="pl-3 border-l-2 border-emerald-500/40">
                         <CitedText

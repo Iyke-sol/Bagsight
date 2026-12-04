@@ -160,7 +160,7 @@ export function BriefsPage() {
                   <h3 className="text-xs font-mono uppercase tracking-wider text-emerald-400 border-b border-[#1A222D] pb-1">
                     {sec.title}
                   </h3>
-                  <ul className="space-y-2 text-xs text-[#C6D0DC] leading-relaxed">
+                  <ul className="bs-stagger space-y-2 text-xs text-[#C6D0DC] leading-relaxed">
                     {sec.statements.map((st, idx) => (
                       <li key={idx} className="pl-3 border-l-2 border-[#253243]">
                         <CitedText

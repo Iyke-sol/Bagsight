@@ -25,6 +25,7 @@ import {
   WalletSearchBar,
   ImpostorBadge,
   LoadingSteps, WALLET_LOADING_STEPS,
+  ExitHeadline,
 } from '../components/ui';
 import {
   formatPct,
@@ -125,7 +126,12 @@ export function OverviewPage() {
       {/* Tracked Wallet KPI Strip & Performance Chart */}
       {walletReport && !walletLoading && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <ExitHeadline
+            paperUsd={walletReport.summary.totalPaperValueUsd}
+            exitUsd={walletReport.summary.estimatedExitValueUsd}
+            label={walletReport.customLabel}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
             <MetricCard
               label="Paper Portfolio Value"
               value={formatUsd(walletReport.summary.totalPaperValueUsd)}
@@ -135,6 +141,14 @@ export function OverviewPage() {
             <MetricCard
               label="Estimated Exit Value"
               value={formatUsd(walletReport.summary.estimatedExitValueUsd)}
+              meter={
+                walletReport.summary.totalPaperValueUsd > 0
+                  ? {
+                      pct: (walletReport.summary.estimatedExitValueUsd / walletReport.summary.totalPaperValueUsd) * 100,
+                      caption: `${((walletReport.summary.estimatedExitValueUsd / walletReport.summary.totalPaperValueUsd) * 100).toFixed(1)}% of paper value is sellable`,
+                    }
+                  : null
+              }
               subValue={`Gap: -${formatUsd(walletReport.summary.liquidationGapUsd)} (${walletReport.summary.liquidationGapPct.toFixed(2)}%)`}
               accent={
                 walletReport.summary.liquidationGapPct >= 25
