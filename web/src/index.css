@@ -38,22 +38,26 @@
 
 /* =============================================================================
    Motion system — "precise data terminal" (see DESIGN.md › Motion)
-   Fast, ease-out, no bounce. Every animation is tied to data arriving or changing.
+   Ease-out, no bounce. Every animation is tied to data arriving or changing.
    All of it is disabled under prefers-reduced-motion.
    ========================================================================== */
 :root {
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --dur-fast: 160ms;
-  --dur-base: 420ms;
-  --dur-slow: 700ms;
+  --dur-fast: 200ms;
+  --dur-base: 750ms;
+  --dur-slow: 1300ms;
+  --step: 110ms;
 }
 
-/* Content enters by rising 8px out of a slight blur, staggered top-to-bottom. */
+/* Content enters by rising out of a blur, staggered top-to-bottom. */
 @keyframes bs-enter {
   from {
     opacity: 0;
-    transform: translateY(8px);
-    filter: blur(2px);
+    transform: translateY(22px) scale(0.985);
+    filter: blur(8px);
+  }
+  60% {
+    filter: blur(0);
   }
   to {
     opacity: 1;
@@ -64,55 +68,85 @@
 .bs-stagger > * {
   animation: bs-enter var(--dur-base) var(--ease-out) both;
 }
-.bs-stagger > *:nth-child(1) { animation-delay: 0ms; }
-.bs-stagger > *:nth-child(2) { animation-delay: 50ms; }
-.bs-stagger > *:nth-child(3) { animation-delay: 100ms; }
-.bs-stagger > *:nth-child(4) { animation-delay: 150ms; }
-.bs-stagger > *:nth-child(5) { animation-delay: 200ms; }
-.bs-stagger > *:nth-child(6) { animation-delay: 250ms; }
-.bs-stagger > *:nth-child(7) { animation-delay: 300ms; }
-.bs-stagger > *:nth-child(n + 8) { animation-delay: 350ms; }
+.bs-stagger > *:nth-child(2) { animation-delay: calc(var(--step) * 1.5); }
+.bs-stagger > *:nth-child(3) { animation-delay: calc(var(--step) * 3); }
+.bs-stagger > *:nth-child(4) { animation-delay: calc(var(--step) * 4.5); }
+.bs-stagger > *:nth-child(5) { animation-delay: calc(var(--step) * 6); }
+.bs-stagger > *:nth-child(6) { animation-delay: calc(var(--step) * 7.5); }
+.bs-stagger > *:nth-child(7) { animation-delay: calc(var(--step) * 9); }
+.bs-stagger > *:nth-child(n + 8) { animation-delay: calc(var(--step) * 10.5); }
 
 /* Pages: each top-level section of the page cascades in (main > page root > sections). */
 .bs-page > * > * {
   animation: bs-enter var(--dur-base) var(--ease-out) both;
 }
-.bs-page > * > *:nth-child(2) { animation-delay: 60ms; }
-.bs-page > * > *:nth-child(3) { animation-delay: 120ms; }
-.bs-page > * > *:nth-child(4) { animation-delay: 180ms; }
-.bs-page > * > *:nth-child(5) { animation-delay: 240ms; }
-.bs-page > * > *:nth-child(n + 6) { animation-delay: 300ms; }
+.bs-page > * > *:nth-child(2) { animation-delay: calc(var(--step) * 1); }
+.bs-page > * > *:nth-child(3) { animation-delay: calc(var(--step) * 2); }
+.bs-page > * > *:nth-child(4) { animation-delay: calc(var(--step) * 3); }
+.bs-page > * > *:nth-child(5) { animation-delay: calc(var(--step) * 4); }
+.bs-page > * > *:nth-child(n + 6) { animation-delay: calc(var(--step) * 5); }
 
 /* Metric-card rows: cards inside a page-level grid cascade left to right. */
 .bs-page > * > .grid > * {
   animation: bs-enter var(--dur-base) var(--ease-out) both;
 }
-.bs-page > * > .grid > *:nth-child(2) { animation-delay: 70ms; }
-.bs-page > * > .grid > *:nth-child(3) { animation-delay: 140ms; }
-.bs-page > * > .grid > *:nth-child(4) { animation-delay: 210ms; }
-.bs-page > * > .grid > *:nth-child(n + 5) { animation-delay: 280ms; }
+.bs-page > * > .grid > *:nth-child(2) { animation-delay: calc(var(--step) * 1); }
+.bs-page > * > .grid > *:nth-child(3) { animation-delay: calc(var(--step) * 2); }
+.bs-page > * > .grid > *:nth-child(4) { animation-delay: calc(var(--step) * 3); }
+.bs-page > * > .grid > *:nth-child(n + 5) { animation-delay: calc(var(--step) * 4); }
 
 /* Cards in a grid cascade in left-to-right too. */
 .bs-cascade > * {
   animation: bs-enter var(--dur-base) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 60ms);
+  animation-delay: calc(var(--i, 0) * var(--step));
 }
 
-/* Interactive panels/cards: a hairline emerald edge lights up on hover. */
+/* Cards and panels: an emerald light bar runs across the top edge once when they appear,
+   and on hover the card lifts with a soft emerald edge. */
+@keyframes bs-edge-run {
+  0% {
+    background-position: -60% 0;
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    background-position: 160% 0;
+    opacity: 0;
+  }
+}
 .bs-card {
+  position: relative;
   transition:
     border-color var(--dur-fast) ease-out,
     box-shadow var(--dur-fast) ease-out,
-    transform var(--dur-fast) ease-out;
+    transform var(--dur-fast) var(--ease-out);
+}
+/* The highlight moves inside a full-width 1px strip, so it never paints outside the card. */
+.bs-card::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, rgb(110 231 183), transparent) no-repeat;
+  background-size: 40% 100%;
+  filter: drop-shadow(0 0 4px rgb(52 211 153 / 0.9));
+  animation: bs-edge-run 1.5s var(--ease-out) 350ms both;
 }
 .bs-card:hover {
-  border-color: rgb(16 185 129 / 0.28);
+  transform: translateY(-2px);
+  border-color: rgb(16 185 129 / 0.4);
   box-shadow:
-    0 0 0 1px rgb(16 185 129 / 0.06),
-    0 8px 24px -12px rgb(16 185 129 / 0.18);
+    0 0 0 1px rgb(16 185 129 / 0.1),
+    0 14px 32px -14px rgb(16 185 129 / 0.35);
 }
 
-/* Scanning line: a thin emerald sweep across loading surfaces. */
+/* Scanning line: an emerald sweep across loading surfaces. */
 @keyframes bs-scan {
   from {
     transform: translateX(-100%);
@@ -129,13 +163,14 @@
   content: '';
   position: absolute;
   inset: 0 auto auto 0;
-  height: 1px;
-  width: 25%;
-  background: linear-gradient(90deg, transparent, rgb(52 211 153 / 0.9), transparent);
-  animation: bs-scan 1.6s var(--ease-out) infinite;
+  height: 2px;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, rgb(110 231 183), transparent);
+  box-shadow: 0 0 14px 2px rgb(52 211 153 / 0.7);
+  animation: bs-scan 1.2s var(--ease-out) infinite;
 }
 
-/* Skeleton shimmer (replaces the generic opacity pulse). */
+/* Skeleton shimmer. */
 @keyframes bs-shimmer {
   from {
     background-position: 200% 0;
@@ -145,25 +180,26 @@
   }
 }
 .bs-skeleton {
-  background: linear-gradient(90deg, #151b24 25%, #1e2733 50%, #151b24 75%);
+  background: linear-gradient(90deg, #151b24 25%, #243041 50%, #151b24 75%);
   background-size: 200% 100%;
-  animation: bs-shimmer 1.4s linear infinite;
+  animation: bs-shimmer 1.3s linear infinite;
 }
 
 /* Live status: a ring that radiates from the dot, like a heartbeat on a feed. */
 @keyframes bs-ping {
   0% {
     transform: scale(1);
-    opacity: 0.55;
+    opacity: 0.75;
   }
   80%,
   100% {
-    transform: scale(2.6);
+    transform: scale(3.4);
     opacity: 0;
   }
 }
 .bs-live {
   position: relative;
+  box-shadow: 0 0 8px rgb(52 211 153 / 0.8);
 }
 .bs-live::after {
   content: '';
@@ -171,25 +207,58 @@
   inset: 0;
   border-radius: 9999px;
   background: currentColor;
-  animation: bs-ping 2.2s var(--ease-out) infinite;
+  animation: bs-ping 1.8s var(--ease-out) infinite;
 }
 
-/* Meter fill: bars grow from zero to their value. */
+/* Meter fill: bars grow from zero to their value with a glowing leading edge. */
 @keyframes bs-fill {
   from {
     transform: scaleX(0);
   }
 }
 .bs-fill {
+  position: relative;
   transform-origin: left center;
   animation: bs-fill var(--dur-slow) var(--ease-out) both;
-  animation-delay: 150ms;
+  animation-delay: 450ms;
+  box-shadow: 0 0 10px 0 currentColor;
+}
+
+/* Numbers that are still decoding glow emerald, then settle to their normal color. */
+.bs-decoding {
+  color: rgb(110 231 183);
+  text-shadow:
+    0 0 12px rgb(52 211 153 / 0.75),
+    0 0 2px rgb(52 211 153 / 0.9);
+}
+
+/* Light sweep: a bright band passes across a hero surface once. */
+@keyframes bs-sweep {
+  from {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  to {
+    transform: translateX(320%) skewX(-18deg);
+  }
+}
+.bs-sweep {
+  position: relative;
+  overflow: hidden;
+}
+.bs-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 35%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgb(52 211 153 / 0.16), rgb(167 243 208 / 0.22), rgb(52 211 153 / 0.16), transparent);
+  animation: bs-sweep 1.8s var(--ease-out) 550ms both;
 }
 
 /* Drawer: slides in from the right over a fading backdrop. */
 @keyframes bs-drawer-in {
   from {
-    transform: translateX(24px);
+    transform: translateX(60px);
     opacity: 0;
   }
 }
@@ -205,27 +274,36 @@
   animation: bs-fade-in var(--dur-fast) ease-out both;
 }
 
-/* A receipt that was just selected flashes once so the eye finds it. */
+/* A receipt that was just selected pulses so the eye finds it. */
 @keyframes bs-flash {
   0% {
-    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.55);
+    box-shadow: 0 0 0 0 rgb(16 185 129 / 0.8);
   }
   100% {
-    box-shadow: 0 0 0 10px rgb(16 185 129 / 0);
+    box-shadow: 0 0 0 14px rgb(16 185 129 / 0);
   }
 }
 .bs-flash {
-  animation: bs-flash 900ms var(--ease-out) 2;
+  animation: bs-flash 1s var(--ease-out) 3;
 }
 
-/* Background: a faint engineering grid that fades out toward the bottom. */
+/* Background: an engineering grid that drifts slowly and fades out toward the bottom. */
+@keyframes bs-grid-drift {
+  from {
+    background-position: 0 0, 0 0;
+  }
+  to {
+    background-position: 0 64px, 64px 0;
+  }
+}
 .bs-grid-bg {
   background-image:
-    linear-gradient(rgb(148 163 184 / 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(148 163 184 / 0.045) 1px, transparent 1px);
+    linear-gradient(rgb(148 163 184 / 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(148 163 184 / 0.07) 1px, transparent 1px);
   background-size: 32px 32px;
-  mask-image: linear-gradient(to bottom, black 0, black 40%, transparent 85%);
-  -webkit-mask-image: linear-gradient(to bottom, black 0, black 40%, transparent 85%);
+  mask-image: radial-gradient(ellipse 80% 100% at 50% 0%, black 0, black 35%, transparent 80%);
+  -webkit-mask-image: radial-gradient(ellipse 80% 100% at 50% 0%, black 0, black 35%, transparent 80%);
+  animation: bs-grid-drift 18s linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -238,8 +316,13 @@
     transition-duration: 0.01ms !important;
   }
   .bs-scanline::after,
-  .bs-live::after {
+  .bs-live::after,
+  .bs-card::before,
+  .bs-sweep::after {
     display: none;
+  }
+  .bs-card:hover {
+    transform: none;
   }
 }
 

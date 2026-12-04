@@ -42,39 +42,66 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Terminal-style "decode": when the text changes, its digits flicker through random digits and
- * lock in left to right (~650ms). Punctuation, currency signs and letters never change, so the
- * shape of the value is stable and nothing shifts. Shows the real value immediately under
- * reduced motion, and the final text is always exactly `text`.
+ * Terminal-style "decode": when the text changes, its digits flicker through random digits,
+ * glowing emerald, and lock in left to right. It waits `delayMs` first so the card has entered
+ * and the effect is actually seen. Punctuation, currency signs and letters never change, so the
+ * value's shape is stable and nothing shifts. Under reduced motion the real value shows at once;
+ * the final text is always exactly `text`.
  */
-export function DecodeText({ text, durationMs = 650 }: { text: string; durationMs?: number }) {
-  const [shown, setShown] = useState(text);
+export function DecodeText({
+  text,
+  durationMs = 1200,
+  delayMs = 350,
+}: {
+  text: string;
+  durationMs?: number;
+  delayMs?: number;
+}) {
+  const scramble = (src: string) => src.replace(/\d/g, () => String(Math.floor(Math.random() * 10)));
+  const animate = !prefersReducedMotion() && /\d/.test(text);
+  const [shown, setShown] = useState(() => (animate ? scramble(text) : text));
+  const [decoding, setDecoding] = useState(animate);
   React.useEffect(() => {
     if (prefersReducedMotion() || !/\d/.test(text)) {
       setShown(text);
+      setDecoding(false);
       return;
     }
     const chars = [...text];
     const digitIdx = chars.map((c, i) => (/\d/.test(c) ? i : -1)).filter((i) => i >= 0);
-    const started = performance.now();
+    setDecoding(true);
     let raf = 0;
+    let started = 0;
+    let lastFrame = 0;
     const tick = (now: number) => {
-      const p = Math.min(1, (now - started) / durationMs);
-      const locked = Math.floor(p * digitIdx.length);
-      const out = [...chars];
-      digitIdx.forEach((ci, k) => {
-        if (k >= locked) out[ci] = String(Math.floor(Math.random() * 10));
-      });
-      setShown(out.join(''));
-      if (p < 1) raf = requestAnimationFrame(tick);
-      else setShown(text);
+      if (!started) started = now + delayMs;
+      // Re-roll digits at ~30fps so the flicker is readable rather than a blur.
+      if (now - lastFrame >= 33) {
+        lastFrame = now;
+        const p = now < started ? 0 : Math.min(1, (now - started) / durationMs);
+        const eased = 1 - Math.pow(1 - p, 2);
+        const locked = Math.floor(eased * digitIdx.length);
+        const out = [...chars];
+        digitIdx.forEach((ci, k) => {
+          if (k >= locked) out[ci] = String(Math.floor(Math.random() * 10));
+        });
+        setShown(out.join(''));
+        if (p >= 1) {
+          setShown(text);
+          setDecoding(false);
+          return;
+        }
+      }
+      raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [text, durationMs]);
+  }, [text, durationMs, delayMs]);
   return (
     <span aria-label={text}>
-      <span aria-hidden="true">{shown}</span>
+      <span aria-hidden="true" className={decoding ? 'bs-decoding' : undefined} style={{ transition: 'color 400ms ease-out, text-shadow 600ms ease-out' }}>
+        {shown}
+      </span>
     </span>
   );
 }
@@ -97,21 +124,21 @@ export function ExitHeadline({
   const fmt = (v: number) =>
     v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: v >= 1000 ? 0 : 2 });
   const tone = pct < 50 ? 'text-red-300' : pct < 90 ? 'text-amber-300' : 'text-emerald-300';
-  const bar = pct < 50 ? 'bg-red-400' : pct < 90 ? 'bg-amber-400' : 'bg-emerald-400';
+  const bar = pct < 50 ? 'bg-red-400 text-red-400' : pct < 90 ? 'bg-amber-400 text-amber-400' : 'bg-emerald-400 text-emerald-400';
   return (
-    <section className="bs-card relative overflow-hidden bg-[#0E1217] border border-[#1C232D] rounded-md px-5 py-5 sm:px-6">
+    <section className="bs-card bs-sweep relative overflow-hidden bg-[#0E1217] border border-[#1C232D] rounded-md px-5 py-5 sm:px-6">
       <div className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#6E7B8F]">
         {label ? `${label} · ` : ''}Paper value vs exit value
       </div>
       <p className="mt-2 text-xl sm:text-2xl font-semibold leading-snug text-[#C6D0DC]">
         Worth{' '}
         <span className="font-mono tabular-nums text-[#EEF2F6]">
-          <DecodeText text={fmt(paperUsd)} />
+          <DecodeText text={fmt(paperUsd)} durationMs={1400} delayMs={400} />
         </span>{' '}
         on paper.{' '}
         <span className="whitespace-nowrap">Realistically sellable for</span>{' '}
         <span className={`font-mono tabular-nums ${tone}`}>
-          <DecodeText text={fmt(exitUsd)} durationMs={900} />
+          <DecodeText text={fmt(exitUsd)} durationMs={1900} delayMs={500} />
         </span>
         .
       </p>
@@ -228,7 +255,11 @@ export function MetricCard({
             <div
               key={Math.round(meter.pct * 10)}
               className={`bs-fill h-full rounded-full ${
-                accent === 'red' ? 'bg-red-400' : accent === 'amber' ? 'bg-amber-400' : 'bg-emerald-400'
+                accent === 'red'
+                  ? 'bg-red-400 text-red-400'
+                  : accent === 'amber'
+                    ? 'bg-amber-400 text-amber-400'
+                    : 'bg-emerald-400 text-emerald-400'
               }`}
               style={{ width: `${Math.max(0, Math.min(100, meter.pct))}%` }}
             />

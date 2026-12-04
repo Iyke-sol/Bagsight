@@ -50,18 +50,24 @@ Text contrast at least 4.5:1 on `panel`.
 
 ## Motion
 
-Fast, ease-out (`cubic-bezier(0.16, 1, 0.3, 1)`), no bounce. Durations: 160ms (hover),
-420ms (enter), 700ms (meters). Classes live in `web/src/index.css` (prefix `bs-`).
+Bold but disciplined: ease-out (`cubic-bezier(0.16, 1, 0.3, 1)`), no bounce. Durations: 200ms
+(hover), 750ms (enter, 110ms stagger step), 1.2–1.9s (number decode), 1.3s (meters). Classes
+live in `web/src/index.css` (prefix `bs-`).
 
 | Motion | Where | Meaning |
 |---|---|---|
-| Enter: rise 8px from slight blur, staggered | Page sections, card rows, cited statements | New data arrived |
-| Decode: digits flicker, lock left to right | Metric values, headline sentence | A figure was computed |
-| Fill: bar grows from 0 | Exit meter, sellable bar | Share of paper value that can exit |
-| Scanline: thin emerald sweep | Loading steps | Fetching live data |
+| Enter: rise 22px out of an 8px blur, staggered | Page sections, metric-card rows, cited statements | New data arrived |
+| Edge run: emerald light travels along the top edge once | Every card and panel as it appears | Surface is live |
+| Decode: digits flicker (glowing emerald), lock left to right | Metric values, headline numbers | A figure was computed |
+| Sweep: a light band crosses the surface once | Paper-vs-exit headline | The key result |
+| Fill: bar grows from 0 with a glow in its own color | Exit meter, sellable bar | Share of paper value that can exit |
+| Scanline: bright emerald sweep, looping | Loading steps | Fetching live data |
 | Shimmer | Skeletons | Placeholder |
-| Live ping | Status dots | Connected feed |
+| Live ping + glow | Status dots | Connected feed |
+| Grid drift: slow continuous pan | Background behind page top | Ambient "terminal" feel |
 | Rail glow | Active nav item | You are here |
-| Drawer slide + flash | Receipts drawer, selected receipt | Here is the evidence |
+| Hover lift (2px) + emerald edge | Cards, panels | Interactive |
+| Drawer slide + 3x pulse | Receipts drawer, selected receipt | Here is the evidence |
 
-Everything is disabled under `prefers-reduced-motion: reduce`.
+Everything is disabled under `prefers-reduced-motion: reduce` (iOS: Settings › Accessibility ›
+Motion › Reduce Motion). Effects never paint outside their card, so they cannot widen the page.
