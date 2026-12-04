@@ -1,0 +1,125 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Workspace {
+  id            String              @id @default(uuid())
+  activeWallet  String?
+  preferences   Json                @default("{}")
+  createdAt     DateTime            @default(now())
+  lastSeenAt    DateTime            @default(now())
+  wallets       WalletProfile[]
+  watchlist     WatchlistItem[]
+  alertRules    AlertRule[]
+  notifications AlertNotification[]
+  briefings     Briefing[]
+}
+
+model WalletProfile {
+  id            String    @id @default(uuid())
+  workspaceId   String
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  address       String
+  label         String
+  notes         String?
+  lastArchetype Json?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([workspaceId, address])
+  @@index([address])
+}
+
+model WatchlistItem {
+  id                String      @id @default(uuid())
+  workspaceId       String
+  workspace         Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  tokenAddress      String
+  coinId            String?
+  symbol            String
+  name              String
+  imageUrl          String?
+  addedPriceUsd     Float?
+  addedLiquidityUsd Float?
+  addedVolume24hUsd Float?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  alertRules        AlertRule[]
+
+  @@unique([workspaceId, tokenAddress])
+  @@index([workspaceId])
+}
+
+model AlertRule {
+  id              String              @id @default(uuid())
+  workspaceId     String
+  workspace       Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  watchlistItemId String?
+  watchlistItem   WatchlistItem?      @relation(fields: [watchlistItemId], references: [id], onDelete: Cascade)
+  tokenAddress    String
+  symbol          String
+  metric          String
+  threshold       Float
+  baselineValue   Float?
+  enabled         Boolean             @default(true)
+  cooldownMinutes Int                 @default(60)
+  lastTriggeredAt DateTime?
+  lastCheckedAt   DateTime?
+  createdAt       DateTime            @default(now())
+  notifications   AlertNotification[]
+
+  @@index([workspaceId, enabled])
+}
+
+model AlertNotification {
+  id             String    @id @default(uuid())
+  workspaceId    String
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  alertRuleId    String
+  alertRule      AlertRule @relation(fields: [alertRuleId], references: [id], onDelete: Cascade)
+  tokenAddress   String
+  symbol         String
+  metric         String
+  threshold      Float
+  observedValue  Float
+  message        String
+  evidencePacket Json
+  readAt         DateTime?
+  triggeredAt    DateTime  @default(now())
+
+  @@index([workspaceId, triggeredAt(sort: Desc)])
+}
+
+model Briefing {
+  id                      String     @id @default(uuid())
+  workspaceId             String?
+  workspace               Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  edition                 String
+  walletAddress           String?
+  headline                String
+  marketMood              String
+  fearGreedValue          Int?
+  fearGreedClassification String?
+  sections                Json
+  evidencePacket          Json
+  generatedBy             String
+  generatedAt             DateTime   @default(now())
+
+  @@index([workspaceId, generatedAt(sort: Desc)])
+  @@index([edition, generatedAt(sort: Desc)])
+}
+
+model EvidenceSnapshot {
+  id          String   @id @default(uuid())
+  subjectType String
+  subjectId   String
+  packet      Json
+  createdAt   DateTime @default(now())
+
+  @@index([subjectType, subjectId, createdAt(sort: Desc)])
+}

@@ -1,0 +1,22 @@
+{
+  "name": "long-tail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LONG TAIL — Solana portfolio intelligence: paper value vs exit value, evidence-locked AI research agent.",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace server & npm run dev --workspace web",
+    "dev:server": "npm run dev --workspace server",
+    "dev:web": "npm run dev --workspace web",
+    "build": "npm run build --workspace server && npm run build --workspace web",
+    "test": "npm run test --workspace server",
+    "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace web",
+    "audit:secrets": "node scripts/check-bundle-secrets.mjs"
+  },
+  "engines": {
+    "node": ">=20.10"
+  }
+}

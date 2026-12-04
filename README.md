@@ -1,0 +1,174 @@
+# LONG TAIL
+### Solana Portfolio Intelligence & Liquidity-Adjusted AI Analytics Platform
+
+> *"Know what your portfolio is worth, what you can actually exit with, and why the market is moving."*
+
+Built for the **CoinGecko API × Superteam Long Tail Hackathon** (Consumer Apps Track).
+
+---
+
+## 1. Architecture Overview
+
+LONG TAIL is a monorepo (`npm` workspaces) with strict separation between the browser client, secure API gateway, CoinGecko data layer, deterministic analytical engines, evidence-locked AI layer, and PostgreSQL persistence:
+
+```text
+hackathon/
+├── package.json                     # Workspace scripts (dev, build, test, typecheck, audit:secrets)
+├── .env.example                     # Redacted server configuration template
+├── scripts/
+│   └── check-bundle-secrets.mjs     # Production bundle scanner verifying zero leaked keys/headers
+├── server/                          # Node.js + TypeScript + Express 5 + Prisma + node-cron
+│   ├── prisma/schema.prisma         # PostgreSQL schema (Workspaces, WalletProfiles, Watchlist, Alerts, Briefings)
+│   ├── scripts/
+│   │   ├── local-postgres.ts        # Zero-Docker local PostgreSQL launcher (`embedded-postgres`)
+│   │   └── verify-endpoints.ts      # Live CoinGecko Pro API entitlement & endpoint verifier
+│   ├── src/
+│   │   ├── config/env.ts            # Zod environment validator & redacted status descriptor
+│   │   ├── db/client.ts             # Prisma client & honest database reachability health check
+│   │   ├── lib/                     # Base58 Solana validator, secret-phrase blocker, LRU TTL cache, Pino redactor
+│   │   ├── middleware/              # HMAC-SHA256 HttpOnly workspace session cookie (`lt_ws`)
+│   │   ├── services/
+│   │   │   ├── coingecko/           # Verified Pro API v3 HTTP client, sliding-window limiter, G1 WebSocket stream
+│   │   │   ├── liquidation.ts       # KKT multi-pool AMM Paper Value vs Exit Value engine
+│   │   │   ├── evidence.ts          # EvidencePacket schema & strict [EV-...] citation validator
+│   │   │   ├── archetype.ts         # Deterministic rule-based wallet behaviour & archetype engine
+│   │   │   ├── walletIntelligence.ts# Solana holdings, PnL, trades, transfers & OHLCV performance curve
+│   │   │   ├── holdingIntelligence.ts# Token deep-dive & cited "Why did this token move?" synthesis
+│   │   │   ├── rwaIntelligence.ts   # Tokenized Stocks, Commodities, ETFs, Pre-IPO & Issuers
+│   │   │   ├── watchlistAlerts.ts   # Persistent watchlist & real-data alert evaluation
+│   │   │   ├── briefings.ts         # Morning & Evening market briefings with evidence citations
+│   │   │   └── ai/                  # Server-side LLM tool-calling agent & narrative helper
+│   │   ├── workers/scheduler.ts     # Scheduled Morning/Evening brief & alert/cache cron jobs
+│   │   └── routes/api.ts            # Validated, rate-limited REST + SSE endpoints
+│   └── test/                        # Vitest unit, pipeline & EmbeddedPostgres persistence suites
+└── web/                             # React + TypeScript + Vite + Tailwind CSS v4 + Recharts
+    └── src/
+        ├── components/              # Institutional dark-first terminal shell, receipts drawer, cards
+        ├── context/                 # Shared status, wallet report & notification state
+        ├── lib/                     # Typed `/api` client, client-side base58/secret guard, formatters
+        └── pages/                   # Overview, Portfolio, Holding Detail, Wallet, RWA, Watchlist, Briefs, Agent, Settings
+```
+
+---
+
+## 2. Signature Capabilities
+
+1. **Paper Value vs. Realistic Exit Value (`server/src/services/liquidation.ts`)**
+   - Distinguishes two-sided pool TVL (`reserve_in_usd`) from actual **counter-side executable exit liquidity** (`quote_token_liquidity_usd` / `base_token_liquidity_usd` via `include_composition=true`).
+   - Solves Karush–Kuhn–Tucker (KKT) optimal order splitting across discovered Solana DEX pools under hyperbolic constant-product / concentrated-reserve execution, accounting for pool swap fees, non-SOL/non-stablecoin second-hop haircuts, and stagnant 24h turnover.
+   - Displays `"Insufficient liquidity data"` instead of inventing an exit price whenever on-chain pool depth is absent.
+
+2. **Evidence-Locked AI Research Agent & Citation Validator (`server/src/services/evidence.ts`, `server/src/services/ai/agent.ts`)**
+   - Operates strictly through 5 read-only server tools (`inspect_wallet_portfolio`, `inspect_holding_intelligence`, `inspect_global_market_and_news`, `inspect_solana_trending_pools`, `inspect_rwa_markets`).
+   - Every factual sentence must carry bracketed `[EV-...]` IDs verified against the request's `EvidencePacket`. Invalid IDs are stripped, uncited claims are dropped, and causal overreach (`"caused by"`, `"proves that"`) is rewritten to correlation-safe phrasing (`"coincided with"`, `"available evidence suggests"`).
+
+3. **Deterministic Rule-Based Wallet Archetypes (`server/src/services/archetype.ts`)**
+   - Zero LLM involvement: evaluates matched round-trip holding durations, launchpad DEX share, swap cadence, token win rate, profit factor, and single-asset concentration to classify wallets (`Sniper`, `Active Trader`, `Rotator`, `High-Concentration Holder`, `Long-Term Holder`, `Balanced On-Chain Participant`, or `Insufficient History to Classify Wallet`).
+
+4. **Real-World Asset (RWA) Intelligence (`server/src/services/rwaIntelligence.ts`)**
+   - Covers Tokenized Stocks, Tokenized Commodities, Tokenized ETFs, Tokenized Pre-IPO Equity proxies, and RWA Issuers with clear disclosure that CoinGecko RWA prices represent aggregated on-chain tokenized markets rather than traditional exchange spot quotes.
+
+---
+
+## 3. Environment Variables & Credentials Setup
+
+Copy `.env.example` to `server/.env` (never commit `server/.env` or place secrets in `web/`):
+
+```powershell
+Copy-Item .env.example server\.env
+```
+
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `COINGECKO_API_KEY` | **Yes** | CoinGecko Analyst / Pro API key (sent strictly via `x-cg-pro-api-key` header on the server). |
+| `COINGECKO_BASE_URL` | No | Defaults to `https://pro-api.coingecko.com/api/v3` (validated against official `coingecko.com` hosts). |
+| `COINGECKO_WS_ENABLED` | No | `true` to enable server-side `wss://stream.coingecko.com/v1` (`G1`) streaming; `false` (default) uses cached REST polling. |
+| `DATABASE_URL` | **For Persistence** | PostgreSQL connection URL used by Prisma for watchlists, custom wallet names, alert rules/notifications, and stored briefings. |
+| `SESSION_SECRET` | **In Prod** | Random string (`>= 32` chars) used to HMAC-sign the `HttpOnly` workspace cookie (`lt_ws`). |
+| `LLM_PROVIDER` | Optional | `openai` \| `gemini` \| `openrouter` \| `groq` \| `custom`. When omitted, the AI Agent runs in transparent deterministic tool mode. |
+| `LLM_API_KEY` | Optional | Server-side API key for the selected LLM provider. |
+| `LLM_MODEL` | Optional | Model identifier (e.g. `gemini-2.5-flash` or `gpt-4o-mini`). |
+| `SOLANA_CLUSTER` | No | `devnet` (default) \| `testnet` \| `mainnet-beta` \| `localnet`. Governs our own Solana RPC usage; CoinGecko's onchain index is mainnet regardless. |
+| `SOLANA_RPC_URL` | No | Server-side RPC override; defaults to the public endpoint for `SOLANA_CLUSTER`. |
+| `CORS_ORIGINS` | No | Comma-separated allowed browser origins (default `http://localhost:5173,http://127.0.0.1:5173`). |
+| `JOBS_ENABLED` | No | `true` (default) enables scheduled Morning (`0 7 * * *`) & Evening (`0 19 * * *`) brief and alert (`*/10 * * * *`) cron jobs. |
+
+---
+
+## 4. Database Setup (PostgreSQL + Prisma)
+
+### Option A — External / Managed PostgreSQL (Neon, Supabase, Railway, RDS, Local Postgres)
+1. Set `DATABASE_URL` in `server/.env`.
+2. Push the Prisma schema:
+   ```powershell
+   npm run db:push --workspace server
+   ```
+
+### Option B — Zero-Docker Embedded Local PostgreSQL (Included for Local Dev)
+If Docker or local PostgreSQL is not installed on your machine, start the included embedded PostgreSQL 16 server in a dedicated terminal:
+```powershell
+npm run db:local --workspace server
+```
+Copy the printed `DATABASE_URL` (`postgresql://postgres:postgres@127.0.0.1:5433/longtail?schema=public`) into `server/.env`, then run:
+```powershell
+npm run db:push --workspace server
+```
+
+> **Honesty Guarantee:** When `DATABASE_URL` is unconfigured or unreachable, LONG TAIL never fakes persistence in memory — `/api/system/status` and the UI explicitly report PostgreSQL as offline with setup instructions.
+
+---
+
+## 5. Running Locally
+
+1. **Install dependencies:**
+   ```powershell
+   npm install
+   ```
+
+2. **(Optional) Verify CoinGecko Analyst API Entitlements:**
+   ```powershell
+   npm run verify:api --workspace server
+   ```
+
+3. **Start Backend (`http://127.0.0.1:8787`) & Frontend (`http://localhost:5173`):**
+   - Terminal 1 (Backend):
+     ```powershell
+     npm run dev:server
+     ```
+   - Terminal 2 (Frontend):
+     ```powershell
+     npm run dev:web
+     ```
+
+---
+
+## 6. Testing, Production Build & Security Verification
+
+```powershell
+# Run unit, pipeline, and EmbeddedPostgres persistence tests
+npm test
+
+# Build both server (tsc) and web (Vite) for production
+npm run build
+
+# Scan compiled frontend assets in web/dist to confirm zero leaked secrets/headers
+npm run audit:secrets
+```
+
+---
+
+## 7. Production Deployment Requirements
+
+- **Backend (`@long-tail/server`):** Deploy on a persistent Node.js `>= 20.10` host (Render, Railway, Fly.io, Cloud Run min-instances=1, or VPS) so `node-cron` Morning/Evening briefing and alert workers run on schedule. Set `NODE_ENV=production`, `TRUST_PROXY=true` (when behind a load balancer), `SESSION_SECRET`, `COINGECKO_API_KEY`, `DATABASE_URL`, `CORS_ORIGINS`, and optional `LLM_*` variables.
+- **Database:** Managed PostgreSQL 15+ with TLS (`?sslmode=require`). Run `npm run db:push --workspace server` (or `prisma migrate deploy`) during release.
+- **Frontend (`@long-tail/web`):** Deploy `web/dist` to Vercel, Netlify, Cloudflare Pages, or serve behind Nginx/Caddy, routing `/api/*` to the Node backend origin (with `CORS_ORIGINS` matching the frontend origin and `credentials: 'include'`).
+
+---
+
+## 8. Verified CoinGecko Pro API Endpoints & Plan Notes
+
+All endpoints target `https://pro-api.coingecko.com/api/v3` using header `x-cg-pro-api-key`:
+- **Wallet (Analyst+):** `/onchain/wallets/{address}/balances`, `/onchain/wallets/{address}/pnl`, `/onchain/networks/solana/wallets/{address}/trades`, `/onchain/networks/solana/wallets/{address}/transfers` *(SPL tokens only; native SOL transfers are excluded by CoinGecko).*
+- **Tokens & Pools:** `/onchain/networks/solana/tokens/{address}`, `/onchain/networks/solana/tokens/multi/{addresses}`, `/onchain/networks/solana/tokens/{address}/info`, `/onchain/simple/networks/solana/token_price/{addresses}`, `/onchain/networks/solana/tokens/{token_address}/pools`, `/onchain/networks/solana/pools/{address}`, `/onchain/networks/solana/pools/{pool_address}/liquidity_events` *(supported by CoinGecko on Solana PumpSwap & Meteora DAMM v2; other DEXes gracefully report unsupported event feed)*, `/onchain/networks/solana/tokens/{token_address}/ohlcv/{timeframe}`.
+- **Holders & Discovery (Analyst+):** `/onchain/networks/solana/tokens/{address}/top_holders` *(max `holders=40` on Solana)*, `/onchain/networks/solana/tokens/{token_address}/holders_chart`, `/onchain/networks/solana/tokens/{token_address}/top_traders`, `/onchain/networks/solana/trending_pools`, `/onchain/pools/megafilter`, `/coins/megafilter`, `/onchain/search/pools`.
+- **RWA & Narratives:** `/rwas/list`, `/rwas/markets` *(`asset_type`: `stock | commodity | etf`; Pre-IPO proxies resolved via `/coins/categories/list` + `/coins/megafilter` and `/rwas/issuers/list`)*, `/rwas/{id}`, `/rwas/{id}/tickers`, `/rwas/{id}/market_chart` *(auto-granularity used since explicit `interval=5m` is Enterprise-only)*, `/rwas/issuers/list`, `/rwas/issuers/{id}`, `/news`, `/insights`, `/global`, `/global/fear_and_greed_chart`, `/key`, `/ping`.
