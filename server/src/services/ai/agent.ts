@@ -12,10 +12,10 @@ import {
   type EvidenceItem,
   type EvidencePacket,
 } from '../evidence.js';
-import { callChatCompletion, type ChatMessage, type ToolSpec } from './llmNarrator.js';
+import { callChatCompletion, getLastLlmModelUsed, type ChatMessage, type ToolSpec } from './llmNarrator.js';
 
 /**
- * LONG TAIL — Evidence-Locked AI Research Agent
+ * Bagsight — Evidence-Locked AI Research Agent
  *
  * Architecture:
  *  1. Operates ONLY through a fixed registry of read-only server data tools.
@@ -201,7 +201,7 @@ export async function runIntelligenceAgent(input: AgentQueryInput): Promise<Agen
         if (riskiest) {
           pushEvidence(
             {
-              source: 'LONG TAIL Liquidation Risk Ranker',
+              source: 'Bagsight Liquidation Risk Ranker',
               subject: `${riskiest.symbol} (${riskiest.address})`,
               retrievedAt: report.fetchedAt,
               metric: 'Highest Liquidation Slippage / Risk Holding',
@@ -413,7 +413,7 @@ export async function runIntelligenceAgent(input: AgentQueryInput): Promise<Agen
 
   if (config.llmConfigured) {
     const systemPrompt = [
-      'You are LONG TAIL, an institutional Solana portfolio & liquidity research assistant.',
+      'You are Bagsight, an institutional Solana portfolio & liquidity research assistant.',
       'STRICT OPERATING RULES:',
       '1. Always call the provided data tools BEFORE answering. Never rely on prior knowledge for balances, prices, liquidity, safety, or news.',
       `2. Context provided by UI: wallet_address=${input.walletAddress ?? 'none'}, token_address=${input.tokenAddress ?? 'none'}.`,
@@ -550,8 +550,8 @@ export async function runIntelligenceAgent(input: AgentQueryInput): Promise<Agen
     generatedAt: evidencePacket.generatedAt,
     disclosure: config.llmConfigured
       ? llmFallbackNote
-        ? `LLM provider note (${config.LLM_MODEL}): ${llmFallbackNote} — check LLM_MODEL in server/.env (e.g. gemini-2.5-flash). Displaying deterministic, citation-verified CoinGecko tool findings.`
-        : 'Every factual statement is validated against retrieved CoinGecko evidence IDs. Informational analysis only — not financial advice.'
+        ? `AI narration unavailable right now (${llmFallbackNote}). Showing the deterministic, citation-verified CoinGecko tool findings instead.`
+        : `Narrated by ${getLastLlmModelUsed() ?? config.LLM_MODEL}. Every factual statement is validated against retrieved CoinGecko evidence IDs. Informational analysis only — not financial advice.`
       : 'LLM provider credentials (LLM_PROVIDER / LLM_API_KEY / LLM_MODEL) are not configured on the server; displaying deterministic, citation-verified CoinGecko tool findings instead.',
   };
 }

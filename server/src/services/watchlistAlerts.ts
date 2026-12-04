@@ -6,7 +6,7 @@ import { coingeckoService } from './coingecko/client.js';
 import { toNum } from './coingecko/types.js';
 
 /**
- * LONG TAIL — Persistent Watchlists, Alert Thresholds & In-App Notification Centre
+ * Bagsight — Persistent Watchlists, Alert Thresholds & In-App Notification Centre
  *
  * - Persists exclusively to PostgreSQL via Prisma (`requireDb()`).
  * - Never fakes storage if `DATABASE_URL` is unconfigured.

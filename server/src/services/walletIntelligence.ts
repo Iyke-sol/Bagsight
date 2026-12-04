@@ -1,3 +1,4 @@
+import { detectImpostors, type ImpostorAssessment } from './impostor.js';
 import crypto from 'node:crypto';
 import { coingeckoService } from './coingecko/client.js';
 import { liveStream } from './coingecko/ws.js';
@@ -23,7 +24,7 @@ import { getPrisma } from '../db/client.js';
 import { config } from '../config/env.js';
 
 /**
- * LONG TAIL — Solana Wallet Intelligence Orchestrator
+ * Bagsight — Solana Wallet Intelligence Orchestrator
  *
  * Combines real CoinGecko Pro API Wallet Balances, PnL, Trades, Transfers,
  * Multi-Token Pool Composition, and Constant-Holdings OHLCV History into one
@@ -55,6 +56,8 @@ export interface EnrichedHolding {
   fdvUsd: number | null;
   marketCapUsd: number | null;
   liquidation: HoldingLiquidationAnalysis;
+  /** Set when this unlisted token shares a symbol with a listed / far more liquid mint. */
+  impostor: ImpostorAssessment | null;
 }
 
 export interface WalletIntelligenceReport {
@@ -112,8 +115,30 @@ export interface WalletIntelligenceReport {
   evidencePacket: EvidencePacket;
 }
 
+/**
+ * Up to 3 pages (300 swaps) of recent trades, so behaviour rules see a longer window than one
+ * page. Stops early when there is no next cursor or the time budget is used up; the first page
+ * failing still fails the call (handled by the caller), later page failures just stop paging.
+ */
+async function fetchRecentTradePages(walletAddress: string, maxPages = 3, budgetMs = 7000) {
+  const started = Date.now();
+  const first = await coingeckoService.getWalletTrades(walletAddress, { perPage: 100 });
+  const data: WalletTradeItem[] = [...(first.data.data ?? [])];
+  let cursor = first.data.meta?.next_cursor ?? null;
+  for (let page = 1; page < maxPages && cursor && Date.now() - started < budgetMs; page++) {
+    try {
+      const next = await coingeckoService.getWalletTrades(walletAddress, { perPage: 100, cursor });
+      data.push(...(next.data.data ?? []));
+      cursor = next.data.meta?.next_cursor ?? null;
+    } catch {
+      break;
+    }
+  }
+  return { ...first, data: { ...first.data, data } };
+}
+
 function normalizeLookupMint(item: WalletBalanceItem): string {
-  if (item.token_type === 'native' || item.symbol.toUpperCase() === 'SOL' && item.address.length < 32) {
+  if (item.token_type === 'native' || (item.symbol?.toUpperCase() === 'SOL' && item.address.length < 32)) {
     return WRAPPED_SOL_MINT;
   }
   if (item.address === '11111111111111111111111111111111') {
@@ -200,7 +225,7 @@ export async function analyzeSolanaWallet(
       'Wallet PnL',
     ),
     withSubqueryBudget(
-      coingeckoService.getWalletTrades(walletAddress, { perPage: 100 }).catch((err) => {
+      fetchRecentTradePages(walletAddress).catch((err) => {
         endpointNotes.push(`Wallet trades endpoint note: ${(err as Error).message}`);
         return null;
       }),
@@ -287,7 +312,7 @@ export async function analyzeSolanaWallet(
   );
 
   // 4. Compute per-holding valuation + liquidation analysis
-  const preliminaryHoldings: Array<Omit<EnrichedHolding, 'portfolioWeightPct'>> = [];
+  const preliminaryHoldings: Array<Omit<EnrichedHolding, 'portfolioWeightPct' | 'impostor'>> = [];
   const liquidationInputs: HoldingLiquidationAnalysis[] = [];
 
   for (const b of rawBalances) {
@@ -389,42 +414,75 @@ export async function analyzeSolanaWallet(
     .map((h) => ({
       ...h,
       portfolioWeightPct: totalPaper > 0 && h.paperValueUsd ? (h.paperValueUsd / totalPaper) * 100 : 0,
+      impostor: null as ImpostorAssessment | null,
     }))
     .sort((a, b) => (b.paperValueUsd ?? -1) - (a.paperValueUsd ?? -1));
 
+  // 4b. Possible-impostor check on the largest unlisted positions (cached pool searches).
+  const impostorFlags = await detectImpostors(
+    holdings
+      .filter((h) => (h.paperValueUsd ?? 0) > 0)
+      .map((h) => ({
+        address: h.address,
+        symbol: h.symbol === 'UNKNOWN' ? null : h.symbol,
+        name: h.name,
+        coinId: h.coinId,
+        poolTvlUsd: h.liquidation.totalPoolTvlUsd,
+      })),
+  ).catch(() => new Map<string, ImpostorAssessment>());
+  for (const h of holdings) h.impostor = impostorFlags.get(h.address) ?? null;
+
   // 5. Build real 7-day constant-holdings performance curve from OHLCV of top 4 holdings
   const topForCurve = holdings.filter((h) => (h.paperValueUsd ?? 0) > 0).slice(0, 4);
-  const remainingStaticUsd = holdings
-    .slice(4)
-    .reduce((acc, h) => acc + (h.paperValueUsd ?? 0), 0);
 
   const ohlcvSettled = await Promise.allSettled(
     topForCurve.map((h) => coingeckoService.getTokenOhlcv(h.lookupMint, 'hour', { aggregate: '4', limit: 42 })),
   );
 
-  const bucketMap = new Map<number, { sum: number; covered: number }>();
+  // Candles per top holding, oldest first. Holdings whose OHLCV failed or came back empty
+  // are held flat at today's paper value instead of silently dropping out of the curve.
+  const BUCKET_SEC = 14400;
+  const candleSeries: Array<{ quantity: number; candles: Array<[number, number]> }> = [];
+  const curveHeldMints = new Set<string>();
   topForCurve.forEach((h, idx) => {
     const res = ohlcvSettled[idx];
     if (res?.status !== 'fulfilled') return;
-    const list = res.value.data.data.attributes.ohlcv_list ?? [];
-    for (const candle of list) {
-      const [tsSec, , , , close] = candle;
-      const bucket = Math.floor(tsSec / 14400) * 14400;
-      const cur = bucketMap.get(bucket) ?? { sum: 0, covered: 0 };
-      cur.sum += close * h.quantity;
-      cur.covered += 1;
-      bucketMap.set(bucket, cur);
-    }
+    const candles = (res.value.data.data.attributes.ohlcv_list ?? [])
+      .map((c) => [c[0], c[4]] as [number, number])
+      .filter(([ts, close]) => Number.isFinite(ts) && Number.isFinite(close) && close > 0)
+      .sort((a, b) => a[0] - b[0]);
+    if (candles.length === 0) return;
+    candleSeries.push({ quantity: h.quantity, candles });
+    curveHeldMints.add(h.address);
   });
+  const staticUsd = holdings
+    .filter((h) => !curveHeldMints.has(h.address))
+    .reduce((acc, h) => acc + (h.paperValueUsd ?? 0), 0);
 
-  const requiredCoverage = Math.max(1, topForCurve.filter((_, i) => ohlcvSettled[i]?.status === 'fulfilled').length);
-  const performancePoints = [...bucketMap.entries()]
-    .filter(([, v]) => v.covered >= requiredCoverage)
-    .sort((a, b) => a[0] - b[0])
-    .map(([tsSec, v]) => ({
-      timestamp: new Date(tsSec * 1000).toISOString(),
-      estimatedValueUsd: Number((v.sum + remainingStaticUsd).toFixed(2)),
-    }));
+  // Fixed 7-day grid of 4h buckets ending now. Each token uses its last close at or before the
+  // bucket (forward-fill), so a token that stopped trading days ago cannot truncate the curve.
+  const nowSec = Math.floor(Date.now() / 1000);
+  const lastBucket = Math.floor(nowSec / BUCKET_SEC) * BUCKET_SEC;
+  const performancePoints: Array<{ timestamp: string; estimatedValueUsd: number }> = [];
+  if (candleSeries.length > 0) {
+    const earliestCandle = Math.min(...candleSeries.map((s) => s.candles[0]?.[0] ?? Infinity));
+    for (let b = lastBucket - 41 * BUCKET_SEC; b <= lastBucket; b += BUCKET_SEC) {
+      if (b + BUCKET_SEC <= earliestCandle) continue; // no real price data yet for any token
+      let sum = staticUsd;
+      for (const s of candleSeries) {
+        let close = s.candles[0]?.[1] ?? 0; // before a token's first candle, back-fill with its first close
+        for (const [ts, c] of s.candles) {
+          if (ts < b + BUCKET_SEC) close = c;
+          else break;
+        }
+        sum += close * s.quantity;
+      }
+      performancePoints.push({ timestamp: new Date(b * 1000).toISOString(), estimatedValueUsd: Number(sum.toFixed(2)) });
+    }
+    // Anchor the last point to the live paper value so the curve ends where the headline number is.
+    const livePaperUsd = holdings.reduce((acc, h) => acc + (h.paperValueUsd ?? 0), 0);
+    performancePoints.push({ timestamp: new Date(nowSec * 1000).toISOString(), estimatedValueUsd: Number(livePaperUsd.toFixed(2)) });
+  }
 
   // 6. Trades, Transfers & Deterministic Archetype
   const rawTrades: WalletTradeItem[] = tradesSettled?.data?.data ?? [];
@@ -475,7 +533,7 @@ export async function analyzeSolanaWallet(
     },
     {
       id: 'EV-WAL-2',
-      source: 'LONG TAIL Multi-Pool AMM Liquidation Engine (CoinGecko Pool Reserves)',
+      source: 'Bagsight Multi-Pool AMM Liquidation Engine (CoinGecko Pool Reserves)',
       subject: walletAddress,
       retrievedAt: multiTokens.fetchedAt,
       metric: 'Estimated Portfolio Exit Value & Liquidation Gap',
@@ -502,7 +560,7 @@ export async function analyzeSolanaWallet(
 
   evidenceItems.push({
     id: 'EV-WAL-ARCH',
-    source: 'LONG TAIL Deterministic Wallet Archetype Engine',
+    source: 'Bagsight Deterministic Wallet Archetype Engine',
     subject: walletAddress,
     retrievedAt: tradesSettled?.fetchedAt ?? balancesRes.fetchedAt,
     metric: 'Wallet Behavioural Classification',
@@ -521,7 +579,7 @@ export async function analyzeSolanaWallet(
       metric: `Holding #${idx + 1}: ${h.symbol} Valuation & Exit Liquidity`,
       observedValue: `Paper $${(h.paperValueUsd ?? 0).toFixed(2)} (${h.portfolioWeightPct.toFixed(1)}% weight) | Exit ${h.liquidation.estimatedExitValueUsd !== null ? `$${h.liquidation.estimatedExitValueUsd.toFixed(2)}` : 'Insufficient liquidity data'} | 24h change ${h.priceChange24hPct !== null ? `${h.priceChange24hPct.toFixed(2)}%` : 'N/A'}`,
       rawValue: h.paperValueUsd,
-      context: `Risk: ${h.liquidation.riskLevel}; Counter-side executable reserve: ${h.liquidation.executableLiquidityUsd !== null ? `$${h.liquidation.executableLiquidityUsd.toFixed(2)}` : 'unverified'}; Unrealized PnL: ${h.unrealizedPnlUsd !== null ? `$${h.unrealizedPnlUsd.toFixed(2)}` : 'N/A'}`,
+      context: `Risk: ${h.liquidation.riskLevel}; Counter-side executable reserve: ${h.liquidation.executableLiquidityUsd !== null ? `$${h.liquidation.executableLiquidityUsd.toFixed(2)}` : 'unverified'}; Unrealized PnL: ${h.unrealizedPnlUsd !== null ? `$${h.unrealizedPnlUsd.toFixed(2)}` : 'N/A'}${h.impostor ? `; POSSIBLE IMPOSTOR: ${h.impostor.reason} Likely original mint: ${h.impostor.likelyOriginal.address}` : ''}`,
       sourceRef: `/onchain/networks/solana/tokens/${h.lookupMint}`,
     });
   });

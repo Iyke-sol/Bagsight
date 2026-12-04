@@ -1,7 +1,7 @@
 import { toNum, type WalletBalanceItem, type WalletPnlResponse, type WalletTradeItem } from './coingecko/types.js';
 
 /**
- * LONG TAIL — Deterministic Wallet Behaviour & Archetype Engine
+ * Bagsight — Deterministic Wallet Behaviour & Archetype Engine
  *
  * Strictly rule-based (zero LLM involvement). Evaluates real retrieved trades,
  * per-token PnL statistics, and holding concentration. When trade history is too
@@ -9,6 +9,7 @@ import { toNum, type WalletBalanceItem, type WalletPnlResponse, type WalletTrade
  */
 
 export type WalletArchetypeId =
+  | 'high_frequency_bot'
   | 'sniper'
   | 'active_trader'
   | 'rotator'
@@ -29,6 +30,8 @@ export interface WalletBehaviourMetrics {
   medianHoldingDurationHours: number | null;
   matchedRoundTrips: number;
   tradesPerActiveDay: number | null;
+  /** Sampled swaps per hour across the sampled window (null with < 2 timestamps). */
+  swapsPerHour: number | null;
   activeSpanDays: number | null;
   top1ConcentrationPct: number | null;
   top3ConcentrationPct: number | null;
@@ -62,6 +65,11 @@ const SOL_AND_STABLES = new Set([
   'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
 ]);
+
+/** Bot thresholds: far beyond any human cadence, so humans are not mislabelled. */
+const BOT_LIFETIME_SWAPS = 100_000;
+const BOT_SWAPS_PER_HOUR = 40;
+const BOT_MIN_SAMPLE = 50;
 
 export function classifyWalletBehaviour(input: {
   balances: WalletBalanceItem[];
@@ -162,7 +170,11 @@ export function classifyWalletBehaviour(input: {
 
   let activeSpanDays: number | null = null;
   let tradesPerActiveDay: number | null = null;
+  let swapsPerHour: number | null = null;
   if (timestampsMs.length >= 2) {
+    // Floor at 15 minutes so a burst of a few swaps in the same block can't look infinite.
+    const rawSpanHours = (timestampsMs[timestampsMs.length - 1]! - timestampsMs[0]!) / 3_600_000;
+    swapsPerHour = trades.length / Math.max(rawSpanHours, 0.25);
     const spanMs = Math.max(timestampsMs[timestampsMs.length - 1]! - timestampsMs[0]!, 3600_000);
     activeSpanDays = spanMs / (1000 * 3600 * 24);
     tradesPerActiveDay = trades.length / Math.max(activeSpanDays, 1);
@@ -184,6 +196,7 @@ export function classifyWalletBehaviour(input: {
     medianHoldingDurationHours,
     matchedRoundTrips: holdHours.length,
     tradesPerActiveDay,
+    swapsPerHour,
     activeSpanDays,
     top1ConcentrationPct,
     top3ConcentrationPct,
@@ -218,6 +231,40 @@ export function classifyWalletBehaviour(input: {
   }
 
   const triggeredRules: TriggeredArchetypeRule[] = [];
+
+  // Rule 0: HIGH-FREQUENCY BOT — checked first because every other rule reads a bot's last
+  // hour of trades as "behaviour" and flips between labels from one sample to the next.
+  // Lifetime counts come from CoinGecko PnL token stats and do not depend on the sample.
+  const lifetimeSwaps = totalBuyCount + totalSellCount;
+  const botByLifetime = lifetimeSwaps >= BOT_LIFETIME_SWAPS;
+  const botByPace = trades.length >= BOT_MIN_SAMPLE && swapsPerHour !== null && swapsPerHour >= BOT_SWAPS_PER_HOUR;
+  if (botByLifetime || botByPace) {
+    if (botByLifetime) {
+      triggeredRules.push({
+        ruleId: 'R-BOT-LIFETIME',
+        label: 'Machine-scale lifetime swap count',
+        observed: `${lifetimeSwaps.toLocaleString('en-US')} lifetime swaps across ${tokenStats.length} tracked tokens`,
+        threshold: `>= ${BOT_LIFETIME_SWAPS.toLocaleString('en-US')} lifetime swaps`,
+      });
+    }
+    if (botByPace) {
+      triggeredRules.push({
+        ruleId: 'R-BOT-PACE',
+        label: 'Sustained machine-speed execution',
+        observed: `${swapsPerHour!.toFixed(0)} swaps/hour across the latest ${trades.length} swaps`,
+        threshold: `>= ${BOT_SWAPS_PER_HOUR} swaps/hour over >= ${BOT_MIN_SAMPLE} sampled swaps`,
+      });
+    }
+    return {
+      archetype: 'high_frequency_bot',
+      title: 'High-Frequency Bot',
+      summary:
+        'Trades at a pace and volume no person sustains, typical of an automated trading or market-making program. Its PnL and holdings reflect that strategy, not a human portfolio.',
+      secondaryTraits,
+      metrics,
+      triggeredRules,
+    };
+  }
 
   // Rule 1: SNIPER — rapid sub-3h round-trip flips + launchpad participation
   if (

@@ -23,8 +23,9 @@ export interface WalletBalanceItem {
   network: string;
   address: string;
   token_type: string;
-  name: string;
-  symbol: string;
+  /** Null for many long-tail tokens with no indexed metadata. */
+  name: string | null;
+  symbol: string | null;
   decimals: number;
   coingecko_coin_id: string | null;
   balance_raw: string;

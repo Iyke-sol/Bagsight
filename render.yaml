@@ -1,0 +1,65 @@
+# Render Blueprint for Bagsight: one web service (API + built web app on a single origin)
+# and a Postgres database. In Render: New -> Blueprint -> pick this repo.
+#
+# Secrets are NOT in this file. Render asks for every `sync: false` value when the blueprint
+# is created; enter them in the Render dashboard only.
+
+databases:
+  - name: bagsight-db
+    plan: free
+    databaseName: bagsight
+    user: bagsight
+
+services:
+  - type: web
+    name: bagsight
+    runtime: node
+    plan: free
+    # Dev dependencies (TypeScript, Vite, Prisma CLI) are needed to build and to sync the schema.
+    buildCommand: npm ci --include=dev && npm run build
+    # Sync the Prisma schema to the database, then start the server (it also serves web/dist).
+    startCommand: npm run db:push --workspace server -- --skip-generate && npm run start --workspace server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # Render routes traffic to this port on all interfaces.
+      - key: HOST
+        value: 0.0.0.0
+      - key: TRUST_PROXY
+        value: "true"
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: bagsight-db
+          property: connectionString
+
+      # ---- CoinGecko (secret: enter in the Render dashboard) ----
+      - key: COINGECKO_API_KEY
+        sync: false
+      - key: COINGECKO_BASE_URL
+        value: https://pro-api.coingecko.com/api/v3
+      - key: COINGECKO_WS_ENABLED
+        value: "false"
+
+      # ---- AI narration (key is secret: enter in the Render dashboard) ----
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: LLM_MODEL
+        value: gemini-3.8-flash
+      - key: LLM_API_KEY
+        sync: false
+
+      # ---- Hackathon rule: devnet by default for our own Solana RPC code ----
+      - key: SOLANA_CLUSTER
+        value: devnet
+
+      - key: JOBS_ENABLED
+        value: "true"
+      - key: BRIEF_TIMEZONE
+        value: UTC
+      - key: LOG_LEVEL
+        value: info

@@ -7,7 +7,7 @@ import { evaluateActiveAlerts } from '../services/watchlistAlerts.js';
 import { coingeckoService } from '../services/coingecko/client.js';
 
 /**
- * LONG TAIL — Scheduled Background Workers
+ * Bagsight — Scheduled Background Workers
  *
  * - Morning Brief generation (`MORNING_BRIEF_CRON`)
  * - Evening Brief generation (`EVENING_BRIEF_CRON`)

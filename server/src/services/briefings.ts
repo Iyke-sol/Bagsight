@@ -14,7 +14,7 @@ import {
 } from './evidence.js';
 
 /**
- * LONG TAIL — Morning & Evening Briefings Engine
+ * Bagsight — Morning & Evening Briefings Engine
  *
  * Generates evidence-cited briefings from real CoinGecko Global, Fear & Greed,
  * Solana Trending & High-Volume Pools, News, Insights, RWA Markets, and (when
@@ -147,7 +147,7 @@ export async function generateMarketBriefing(opts: {
   if (walletSettled) {
     items.push({
       id: 'EV-BRF-PORT-1',
-      source: 'LONG TAIL Wallet & Liquidation Engine',
+      source: 'Bagsight Wallet & Liquidation Engine',
       subject: walletSettled.walletAddress,
       retrievedAt: walletSettled.fetchedAt,
       metric: 'Tracked Solana Portfolio Valuation & Exit Gap',

@@ -1,5 +1,5 @@
 /**
- * LONG TAIL — Evidence Packet & Strict Citation Validator
+ * Bagsight — Evidence Packet & Strict Citation Validator
  *
  * Every factual claim presented in "Why did this token move?", Morning/Evening Briefs,
  * and the AI Intelligence Agent MUST trace back to an `EvidenceItem` retrieved from

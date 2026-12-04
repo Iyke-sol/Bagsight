@@ -40,23 +40,63 @@ export interface LlmChoiceMessage {
   extra_content?: unknown;
 }
 
+/** An endpoint that returned 429/5xx or timed out is skipped for this long. */
+const ENDPOINT_COOLDOWN_MS = 5 * 60_000;
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
+const cooldownUntil = new Map<string, number>();
+let lastModelUsed: string | null = null;
+
+/** "provider/model" label of the endpoint behind the most recent successful completion. */
+export function getLastLlmModelUsed(): string | null {
+  return lastModelUsed;
+}
+
+/** Test hook: forget cooldowns between test cases. */
+export function resetLlmFailoverState(): void {
+  cooldownUntil.clear();
+  lastModelUsed = null;
+}
+
+/** Gemini adds `extra_content` (thought signatures) that other OpenAI-compatible APIs reject. */
+function messagesForProvider(messages: ChatMessage[], provider: string): ChatMessage[] {
+  if (provider === 'gemini') return messages;
+  return messages.map(({ extra_content: _drop, ...m }) => ({
+    ...m,
+    ...(m.tool_calls ? { tool_calls: m.tool_calls.map(({ extra_content: _x, ...tc }) => tc) } : {}),
+  }));
+}
+
+/**
+ * Calls the configured failover chain in order (primary model, same-provider fallback model,
+ * backup provider). Endpoints in cooldown are skipped unless every endpoint is cooling down.
+ * With a single endpoint, it is retried with a short backoff instead.
+ */
 export async function callChatCompletion(opts: {
   messages: ChatMessage[];
   tools?: ToolSpec[];
   temperature?: number;
   timeoutMs?: number;
 }): Promise<LlmChoiceMessage> {
-  if (!config.llmConfigured || !config.llmBaseUrl || !config.LLM_API_KEY || !config.LLM_MODEL) {
+  const chain = config.llmEndpoints;
+  if (!config.llmConfigured || chain.length === 0) {
     throw new Error('LLM integration is not configured.');
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 25_000);
+  const now = Date.now();
+  const available = chain.filter((e) => (cooldownUntil.get(e.label) ?? 0) <= now);
+  const plan: Array<{ endpoint: (typeof chain)[number]; delayBeforeMs: number }> =
+    chain.length === 1
+      ? [0, 700, 1800].map((d) => ({ endpoint: chain[0]!, delayBeforeMs: d }))
+      : (available.length > 0 ? available : chain).map((endpoint) => ({ endpoint, delayBeforeMs: 0 }));
 
-  try {
+  let lastError = 'LLM provider unavailable after retries.';
+  for (let attempt = 0; attempt < plan.length; attempt++) {
+    const { endpoint, delayBeforeMs } = plan[attempt]!;
+    if (delayBeforeMs > 0) await new Promise((r) => setTimeout(r, delayBeforeMs));
+
     const body: Record<string, unknown> = {
-      model: config.LLM_MODEL,
-      messages: opts.messages,
+      model: endpoint.model,
+      messages: messagesForProvider(opts.messages, endpoint.provider),
       temperature: opts.temperature ?? 0.1,
     };
     if (opts.tools && opts.tools.length > 0) {
@@ -64,31 +104,65 @@ export async function callChatCompletion(opts: {
       body.tool_choice = 'auto';
     }
 
-    const res = await fetch(`${config.llmBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${config.LLM_API_KEY}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    const text = await res.text();
-    if (!res.ok) {
-      logger.warn({ status: res.status, snippet: scrubSecrets(text).slice(0, 200) }, 'LLM provider returned error');
-      throw new Error(`LLM provider returned HTTP ${res.status}.`);
+    // Each attempt gets its own timeout, so one slow or overloaded endpoint cannot starve the next.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 25_000);
+    let res: Response;
+    let text: string;
+    try {
+      res = await fetch(`${endpoint.baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${endpoint.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      text = await res.text();
+    } catch (err) {
+      lastError =
+        err instanceof Error && err.name === 'AbortError'
+          ? `LLM request to ${endpoint.label} timed out.`
+          : `LLM request to ${endpoint.label} failed.`;
+      logger.warn({ endpoint: endpoint.label, attempt: attempt + 1 }, lastError);
+      cooldownUntil.set(endpoint.label, Date.now() + ENDPOINT_COOLDOWN_MS);
+      continue;
+    } finally {
+      clearTimeout(timer);
     }
 
-    const parsed = JSON.parse(text) as {
-      choices?: Array<{ message?: LlmChoiceMessage }>;
-    };
-    const msg = parsed.choices?.[0]?.message;
-    if (!msg) throw new Error('LLM provider returned an empty response.');
+    if (!res.ok) {
+      logger.warn(
+        { status: res.status, endpoint: endpoint.label, attempt: attempt + 1, snippet: scrubSecrets(text).slice(0, 200) },
+        'LLM provider returned error',
+      );
+      lastError = `LLM provider returned HTTP ${res.status} for ${endpoint.label}.`;
+      if (RETRYABLE_STATUS.has(res.status)) {
+        cooldownUntil.set(endpoint.label, Date.now() + ENDPOINT_COOLDOWN_MS);
+        continue;
+      }
+      // Non-retryable on this endpoint (bad model name, auth, rejected payload): still try the next one.
+      if (chain.length > 1) continue;
+      throw new Error(lastError);
+    }
+
+    let msg: LlmChoiceMessage | undefined;
+    try {
+      const parsed = JSON.parse(text) as { choices?: Array<{ message?: LlmChoiceMessage }> };
+      msg = parsed.choices?.[0]?.message;
+    } catch {
+      msg = undefined;
+    }
+    if (!msg) {
+      lastError = `LLM provider returned an empty response from ${endpoint.label}.`;
+      continue;
+    }
+    cooldownUntil.delete(endpoint.label);
+    lastModelUsed = endpoint.label;
     return msg;
-  } finally {
-    clearTimeout(timer);
   }
+  throw new Error(lastError);
 }
 
 export async function narrateTokenMoveWithLlm(

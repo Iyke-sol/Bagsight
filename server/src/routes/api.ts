@@ -10,7 +10,7 @@ import { getClientStats, getEndpointHealth } from '../services/coingecko/http.js
 import { toNum } from '../services/coingecko/types.js';
 import { liveStream } from '../services/coingecko/ws.js';
 import { analyzeSolanaWallet } from '../services/walletIntelligence.js';
-import { getHoldingIntelligence } from '../services/holdingIntelligence.js';
+import { getHoldingIntelligence, warmHoldingIntelligence } from '../services/holdingIntelligence.js';
 import { runIntelligenceAgent, SUGGESTED_AGENT_QUESTIONS } from '../services/ai/agent.js';
 import { getRwaAssetDetail, getRwaIssuerDetail, getRwaOverview } from '../services/rwaIntelligence.js';
 import {
@@ -192,6 +192,13 @@ apiRouter.get('/wallets/:address/intelligence', heavyLimiter, async (req, res, n
     }
     const report = await analyzeSolanaWallet(addrParsed.data, { workspaceId: req.workspaceId });
     res.json(report);
+    // After responding: warm the holdings a visitor is most likely to open next. Skips tokens
+    // with no pool data (their page has little to show) and suspected impostors.
+    warmHoldingIntelligence(
+      report.holdings
+        .filter((h) => (h.paperValueUsd ?? 0) > 0 && !h.impostor && h.liquidation.methodology !== 'insufficient_liquidity_data')
+        .map((h) => h.lookupMint),
+    );
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,5 @@
 {
-  "name": "@long-tail/server",
+  "name": "@bagsight/server",
   "version": "1.0.0",
   "private": true,
   "type": "module",

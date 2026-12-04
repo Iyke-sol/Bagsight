@@ -58,7 +58,7 @@ export const solanaAddress = z
   .string()
   .trim()
   .refine((v) => !looksLikeSecret(v), {
-    message: 'This looks like a private key or recovery phrase. Never share it. LONG TAIL only needs a public wallet address.',
+    message: 'This looks like a private key or recovery phrase. Never share it. Bagsight only needs a public wallet address.',
   })
   .refine(isValidSolanaAddress, { message: 'Not a valid Solana address (expected base58, 32-byte public key).' });
 

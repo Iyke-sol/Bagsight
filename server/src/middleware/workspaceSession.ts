@@ -6,7 +6,7 @@ import { config } from '../config/env.js';
  * Signed HttpOnly cookie workspace identity (`lt_ws`).
  *
  * Why:
- *  - LONG TAIL requires NO wallet connection and NO private keys.
+ *  - Bagsight requires NO wallet connection and NO private keys.
  *  - Users still need isolated watchlists, wallet labels, alerts, and preferences
  *    stored in PostgreSQL without colliding across browsers.
  *  - HMAC-SHA256 signature prevents workspace ID tampering/enumeration.

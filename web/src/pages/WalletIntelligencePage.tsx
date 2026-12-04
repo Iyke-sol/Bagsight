@@ -11,6 +11,7 @@ import {
   SetupNotice,
   Skeleton,
   WalletSearchBar,
+  LoadingSteps, WALLET_LOADING_STEPS,
 } from '../components/ui';
 import {
   formatQuantity,
@@ -64,7 +65,7 @@ export function WalletIntelligencePage() {
       <WalletSearchBar />
 
       {walletError && <ErrorBanner message={walletError} />}
-      {walletLoading && <Skeleton className="h-64" />}
+      {walletLoading && <LoadingSteps title="Analyzing wallet" steps={WALLET_LOADING_STEPS} />}
 
       {!walletReport && !walletLoading && (
         <EmptyState

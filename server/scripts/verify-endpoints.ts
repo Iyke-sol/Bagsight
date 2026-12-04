@@ -3,7 +3,7 @@ import { coingeckoService } from '../src/services/coingecko/client.js';
 
 /**
  * CLI diagnostic: verifies live connectivity and plan entitlement across all
- * CoinGecko Pro API endpoints used by LONG TAIL when `COINGECKO_API_KEY` is set.
+ * CoinGecko Pro API endpoints used by Bagsight when `COINGECKO_API_KEY` is set.
  *
  * Run: `npm run verify:api --workspace server`
  */

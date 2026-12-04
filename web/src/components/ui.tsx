@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
-import { validateSolanaPublicInput, type EvidenceItem, type EvidencePacket } from '../lib/api';
+import { validateSolanaPublicInput, type EvidenceItem, type EvidencePacket, type ImpostorAssessment } from '../lib/api';
 import { formatRelativeAge, formatTimestamp, shortenAddress } from '../lib/format';
 import { useAppState } from '../context/AppStateContext';
 
@@ -160,6 +160,68 @@ export function RiskBadge({ risk }: { risk: 'low' | 'moderate' | 'high' | 'criti
   );
 }
 
+export const WALLET_LOADING_STEPS = [
+  'Reading wallet balances',
+  'Loading PnL and recent trades',
+  'Measuring DEX pool depth for each holding',
+  'Checking for copycat tokens',
+  'Classifying wallet behaviour',
+];
+
+export const HOLDING_LOADING_STEPS = [
+  'Loading token price and pools',
+  'Reading buy/sell flow and liquidity events',
+  'Checking holders and safety score',
+  'Collecting news and market mood',
+  'Writing the cited "why it moved" summary',
+];
+
+/**
+ * Loading state that says what is being fetched instead of showing blank boxes. Steps advance
+ * on a timer (the API is one request, so this is the usual order of work, not live progress);
+ * the last step stays until the data arrives.
+ */
+export function LoadingSteps({ title, steps, stepMs = 2200 }: { title: string; steps: string[]; stepMs?: number }) {
+  const [elapsed, setElapsed] = useState(0);
+  React.useEffect(() => {
+    const started = Date.now();
+    const t = setInterval(() => setElapsed(Date.now() - started), 250);
+    return () => clearInterval(t);
+  }, []);
+  const current = Math.min(Math.floor(elapsed / stepMs), steps.length - 1);
+  return (
+    <div className="bg-[#0E1217] border border-[#1C232D] rounded-md p-5" role="status" aria-live="polite">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-medium text-[#E6EAEF]">
+          <Loader2 className="w-4 h-4 animate-spin text-emerald-400" aria-hidden="true" />
+          {title}
+        </div>
+        <span className="text-[11px] font-mono text-[#6E7B8F]">{Math.floor(elapsed / 1000)}s</span>
+      </div>
+      <ol className="mt-3 space-y-1.5 text-xs">
+        {steps.map((s, i) => (
+          <li
+            key={s}
+            className={`flex items-center gap-2 ${
+              i < current ? 'text-[#6E7B8F]' : i === current ? 'text-emerald-300' : 'text-[#3E4A5A]'
+            }`}
+          >
+            {i < current ? (
+              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            ) : i === current ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <span className="w-3.5 h-3.5 rounded-full border border-current inline-block" aria-hidden="true" />
+            )}
+            {s}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-3 text-[11px] text-[#556274]">Live CoinGecko data. First load of a wallet or token usually takes 5–15 seconds.</p>
+    </div>
+  );
+}
+
 export function Skeleton({ className = 'h-4 w-full' }: { className?: string }) {
   return <div className={`animate-pulse bg-[#18202B] rounded ${className}`} />;
 }
@@ -270,6 +332,43 @@ export function EvidencePill({
   );
 }
 
+/**
+ * Minimal inline markdown for LLM/brief text: `**bold**` only, plus a leading "- " bullet marker
+ * stripped (statements are already rendered as list rows). Built as React nodes, never as HTML,
+ * so model or token-name text can't inject markup.
+ */
+function renderInlineMarkdown(text: string): React.ReactNode {
+  const cleaned = text.replace(/^\s*[-*]\s+/, '');
+  const pieces = cleaned.split(/(\*\*[^*]+\*\*)/g);
+  return pieces.map((p, i) =>
+    /^\*\*[^*]+\*\*$/.test(p) ? (
+      <strong key={i} className="font-semibold text-[#EEF2F6]">
+        {p.slice(2, -2)}
+      </strong>
+    ) : (
+      <React.Fragment key={i}>{p}</React.Fragment>
+    ),
+  );
+}
+
+/**
+ * "Possible impostor" marker. Heuristic, not a verdict: the tooltip explains why it was raised.
+ * Plain span (no link) so it can sit inside rows that are themselves links.
+ */
+export function ImpostorBadge({ impostor }: { impostor: ImpostorAssessment | null | undefined }) {
+  if (!impostor) return null;
+  const o = impostor.likelyOriginal;
+  return (
+    <span
+      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[9px] font-mono font-semibold uppercase tracking-wider text-amber-300 whitespace-nowrap"
+      title={`${impostor.reason} The listed ${o.symbol} (${o.name}) is mint ${o.address}. Two projects can share a ticker, so verify the mint before trusting this price.`}
+    >
+      <ShieldAlert className="w-2.5 h-2.5" aria-hidden="true" />
+      Possible impostor
+    </span>
+  );
+}
+
 /** Renders text containing `[EV-...]` citations as interactive receipt pills. */
 export function CitedText({
   text,
@@ -286,7 +385,7 @@ export function CitedText({
         if (m) {
           return <EvidencePill key={`${m[1]}-${idx}`} id={m[1]!} onClick={onSelectEvidence} />;
         }
-        return <React.Fragment key={idx}>{part}</React.Fragment>;
+        return <React.Fragment key={idx}>{renderInlineMarkdown(part)}</React.Fragment>;
       })}
     </span>
   );

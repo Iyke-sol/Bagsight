@@ -107,7 +107,7 @@ export function RwaMarketsPage() {
       <div className="bg-amber-950/20 border border-amber-500/35 rounded-md px-4 py-3 flex items-start gap-3">
         <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <p className="text-xs text-amber-100/90 leading-relaxed">
-          <strong>On-Chain Tokenized Market Disclosure:</strong> CoinGecko RWA data represents the aggregated on-chain tokenized market across blockchain issuers. It is <strong>not</strong> the official spot quote of an underlying stock, commodity, ETF, or private company share. LONG TAIL provides no brokerage integration and does not imply ownership of underlying traditional securities.
+          <strong>On-Chain Tokenized Market Disclosure:</strong> CoinGecko RWA data represents the aggregated on-chain tokenized market across blockchain issuers. It is <strong>not</strong> the official spot quote of an underlying stock, commodity, ETF, or private company share. Bagsight provides no brokerage integration and does not imply ownership of underlying traditional securities.
         </p>
       </div>
 

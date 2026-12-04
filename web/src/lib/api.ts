@@ -1,5 +1,5 @@
 /**
- * LONG TAIL — Typed Browser API Client
+ * Bagsight — Typed Browser API Client
  *
  * All CoinGecko & LLM calls happen strictly on the Node backend under `/api`.
  * Zero API keys or third-party credentials ever exist in browser code.
@@ -70,7 +70,7 @@ export function validateSolanaPublicInput(raw: string): { valid: boolean; error?
   if (/^\[\s*\d{1,3}(\s*,\s*\d{1,3}){63}\s*\]$/.test(v) || v.length >= 80) {
     return {
       valid: false,
-      error: 'Security block: Input resembles a private keypair. LONG TAIL only accepts public 32-byte addresses.',
+      error: 'Security block: Input resembles a private keypair. Bagsight only accepts public 32-byte addresses.',
       normalized: '',
     };
   }
@@ -209,6 +209,12 @@ export interface HoldingLiquidation {
   limitations: string[];
 }
 
+export interface ImpostorAssessment {
+  suspected: true;
+  likelyOriginal: { address: string; symbol: string; name: string; coinId: string | null; reserveUsd: number | null };
+  reason: string;
+}
+
 export interface EnrichedHolding {
   address: string;
   lookupMint: string;
@@ -232,6 +238,7 @@ export interface EnrichedHolding {
   fdvUsd: number | null;
   marketCapUsd: number | null;
   liquidation: HoldingLiquidation;
+  impostor: ImpostorAssessment | null;
 }
 
 export interface WalletReport {

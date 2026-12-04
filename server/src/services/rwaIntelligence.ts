@@ -2,7 +2,7 @@ import { coingeckoService } from './coingecko/client.js';
 import type { CoinMegafilterItem, RwaIssuerSummary, RwaMarketItem } from './coingecko/types.js';
 
 /**
- * LONG TAIL — Real-World Asset (RWA) Intelligence Service
+ * Bagsight — Real-World Asset (RWA) Intelligence Service
  *
  * Covers:
  *  - Tokenized Stocks (`/rwas/markets?asset_type=stock`)
@@ -14,7 +14,7 @@ import type { CoinMegafilterItem, RwaIssuerSummary, RwaMarketItem } from './coin
  */
 
 export const RWA_MANDATORY_DISCLOSURE =
-  'CoinGecko RWA metrics represent the aggregated on-chain tokenized market across blockchain issuers. Displayed prices are NOT official spot quotes of underlying traditional equities, commodities, ETFs, or private shares. LONG TAIL does not integrate with brokerages and holding an on-chain RWA token does not necessarily confer legal ownership of the underlying off-chain asset.';
+  'CoinGecko RWA metrics represent the aggregated on-chain tokenized market across blockchain issuers. Displayed prices are NOT official spot quotes of underlying traditional equities, commodities, ETFs, or private shares. Bagsight does not integrate with brokerages and holding an on-chain RWA token does not necessarily confer legal ownership of the underlying off-chain asset.';
 
 export interface NormalizedRwaAsset {
   id: string;

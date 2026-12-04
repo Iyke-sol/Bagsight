@@ -1,3 +1,5 @@
+import { TtlCache } from '../lib/cache.js';
+import { detectImpostors, type ImpostorAssessment } from './impostor.js';
 import crypto from 'node:crypto';
 import { coingeckoService } from './coingecko/client.js';
 import { toNum } from './coingecko/types.js';
@@ -11,7 +13,7 @@ import { narrateTokenMoveWithLlm } from './ai/llmNarrator.js';
 import { config } from '../config/env.js';
 
 /**
- * LONG TAIL — Holding Intelligence & Cited "Why Did This Token Move?" Engine
+ * Bagsight — Holding Intelligence & Cited "Why Did This Token Move?" Engine
  *
  * Retrieves price performance, OHLCV, pool buy/sell flow, LP additions/removals,
  * token safety (GT score, mint/freeze authority, honeypot flag, holder concentration),
@@ -160,9 +162,40 @@ export interface HoldingIntelligenceReport {
     };
   };
   evidencePacket: EvidencePacket;
+  /** Set when this unlisted token shares a symbol with a listed / far more liquid mint. */
+  impostor: ImpostorAssessment | null;
 }
 
+/**
+ * Finished reports are cached briefly (the CoinGecko calls inside keep their own TTLs).
+ * In-flight requests are shared, so a visitor who opens a token while its background warm-up
+ * is still running joins that request instead of starting a second one.
+ */
+const HOLDING_REPORT_TTL_MS = 60_000;
+const holdingReportCache = new TtlCache(300);
+
 export async function getHoldingIntelligence(tokenAddress: string): Promise<HoldingIntelligenceReport> {
+  const entry = await holdingReportCache.getOrLoad(`holding:${tokenAddress}`, HOLDING_REPORT_TTL_MS, () =>
+    buildHoldingIntelligence(tokenAddress),
+  );
+  return entry.value;
+}
+
+/**
+ * Fire-and-forget: pre-fetches the CoinGecko data behind a wallet's largest holdings so the
+ * first click is fast. It does NOT call the LLM and does not fill the report cache: narration
+ * runs only when someone actually opens the token, so loading a wallet never spends LLM quota.
+ * Runs in parallel, capped, errors ignored.
+ */
+export function warmHoldingIntelligence(tokenAddresses: string[], max = 3): void {
+  const targets = [...new Set(tokenAddresses)].slice(0, max);
+  void Promise.allSettled(targets.map((address) => buildHoldingIntelligence(address, { narrate: false })));
+}
+
+async function buildHoldingIntelligence(
+  tokenAddress: string,
+  opts: { narrate?: boolean } = {},
+): Promise<HoldingIntelligenceReport> {
   // 1. Core token + info + pools + OHLCV + holders in parallel
   const [tokenDataRes, tokenInfoSettled, topPoolsSettled, ohlcvSettled, holdersSettled, holdersChartSettled, tradersSettled, globalSettled] =
     await Promise.all([
@@ -514,7 +547,7 @@ export async function getHoldingIntelligence(tokenAddress: string): Promise<Hold
       : `${tAttrs.symbol}: On-chain liquidity, holder & narrative evidence`;
   let validation = validateStructuredStatements(deterministicStatements, evidencePacket);
 
-  if (config.llmConfigured) {
+  if (config.llmConfigured && opts.narrate !== false) {
     const llmAttempt = await narrateTokenMoveWithLlm(tAttrs.symbol, evidencePacket).catch(() => null);
     if (llmAttempt && llmAttempt.statements.length >= 2) {
       const check = validateStructuredStatements(llmAttempt.statements, evidencePacket);
@@ -527,9 +560,18 @@ export async function getHoldingIntelligence(tokenAddress: string): Promise<Hold
     }
   }
 
+  const impostor =
+    (
+      await detectImpostors(
+        [{ address: tokenAddress, symbol: tAttrs.symbol, name: tAttrs.name, coinId, poolTvlUsd: toNum(tAttrs.total_reserve_in_usd) }],
+        1,
+      ).catch(() => new Map<string, ImpostorAssessment>())
+    ).get(tokenAddress) ?? null;
+
   return {
     tokenAddress,
     fetchedAt: tokenDataRes.fetchedAt,
+    impostor,
     token: {
       address: tAttrs.address,
       name: tAttrs.name,

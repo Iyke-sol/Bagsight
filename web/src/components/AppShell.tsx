@@ -10,7 +10,9 @@ import {
   FileText,
   Fingerprint,
   Globe2,
+  Check,
   LayoutDashboard,
+  Link2,
   Menu,
   Settings,
   X,
@@ -34,7 +36,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { status, walletReport, unreadAlerts } = useAppState();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const location = useLocation();
+
+  const copyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 1800);
+    } catch {
+      window.prompt('Copy this link', window.location.href);
+    }
+  };
 
   const cgConnected = Boolean(status?.coingecko.configured);
   const dbConnected = Boolean(status?.database.reachable);
@@ -54,7 +67,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
             {!collapsed && (
               <div className="truncate">
-                <div className="text-xs font-bold tracking-[0.16em] text-[#EEF2F6]">LONG TAIL</div>
+                <div className="text-xs font-bold tracking-[0.16em] text-[#EEF2F6]">BAGSIGHT</div>
                 <div className="text-[10px] font-mono text-[#687588]">SOLANA INTELLIGENCE</div>
               </div>
             )}
@@ -133,7 +146,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div className="w-64 bg-[#0B0E13] border-r border-[#1C232D] h-full flex flex-col">
             <div className="h-14 px-4 border-b border-[#1C232D] flex items-center justify-between">
-              <span className="text-xs font-bold tracking-[0.16em] text-[#EEF2F6]">LONG TAIL</span>
+              <span className="text-xs font-bold tracking-[0.16em] text-[#EEF2F6]">BAGSIGHT</span>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
@@ -192,7 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <CoinGeckoAttribution className="whitespace-nowrap" />
             {walletReport && (
               <Link
-                to="/portfolio"
+                to={{ pathname: '/portfolio', search: location.search }}
                 className="hidden sm:inline-flex items-center gap-2 px-2.5 py-1 rounded bg-[#121720] border border-[#222B38] text-[11px] font-mono hover:border-emerald-500/40"
               >
                 <span className="text-[#8896A8]">
@@ -206,6 +219,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   → {formatUsd(walletReport.summary.estimatedExitValueUsd, { compact: true })} exit
                 </span>
               </Link>
+            )}
+
+            {walletReport && (
+              <button
+                type="button"
+                onClick={copyShareLink}
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded bg-[#121720] border border-[#222B38] text-[11px] font-mono text-[#94A0B2] hover:text-[#E6EAEF] hover:border-emerald-500/40 cursor-pointer"
+                aria-label="Copy a shareable link to this page and wallet"
+                title="Copy a link that opens this page with this wallet"
+              >
+                {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Link2 className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{linkCopied ? 'Copied' : 'Share'}</span>
+              </button>
             )}
 
             <Link

@@ -158,7 +158,7 @@ export function WatchlistPage() {
           title="PostgreSQL Database Required for Persistent Watchlists & Alerts"
           description={
             status.database.message ??
-            'LONG TAIL never fakes persistence in memory. Start PostgreSQL (or run `npm run db:local --workspace server` + `npm run db:push --workspace server`) and set DATABASE_URL in server/.env.'
+            'Bagsight never fakes persistence in memory. Start PostgreSQL (or run `npm run db:local --workspace server` + `npm run db:push --workspace server`) and set DATABASE_URL in server/.env.'
           }
           envVars={['DATABASE_URL']}
           onRetry={() => void refreshStatus()}

@@ -24,7 +24,7 @@ import { generateMarketBriefing, listStoredBriefings } from '../src/services/bri
 
 const TEST_PG_PORT = 55439;
 const TEST_PG_DIR = path.resolve(process.cwd(), '.pgdata-test');
-const TEST_DB_URL = `postgresql://postgres:postgres@127.0.0.1:${TEST_PG_PORT}/longtail_test?schema=public`;
+const TEST_DB_URL = `postgresql://postgres:postgres@127.0.0.1:${TEST_PG_PORT}/bagsight_test?schema=public`;
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const WORKSPACE_ID = '550e8400-e29b-41d4-a716-446655440000';
 
@@ -51,7 +51,7 @@ beforeAll(async () => {
 
   await pg.initialise();
   await pg.start();
-  await pg.createDatabase('longtail_test');
+  await pg.createDatabase('bagsight_test');
 
   process.env.DATABASE_URL = TEST_DB_URL;
   (config as { DATABASE_URL?: string; databaseConfigured: boolean }).DATABASE_URL = TEST_DB_URL;

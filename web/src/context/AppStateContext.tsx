@@ -1,5 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { api, ApiClientError, type SystemStatus, type WalletReport } from '../lib/api';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { api, ApiClientError, validateSolanaPublicInput, type SystemStatus, type WalletReport } from '../lib/api';
+
+/** Shareable deep links: `?wallet=<address>` on any page opens that wallet. */
+const WALLET_QUERY_PARAM = 'wallet';
+
+function walletFromUrl(search: string): string {
+  const raw = new URLSearchParams(search).get(WALLET_QUERY_PARAM) ?? '';
+  const v = validateSolanaPublicInput(raw);
+  return v.valid ? v.normalized : '';
+}
 
 interface AppStateContextValue {
   status: SystemStatus | null;
@@ -28,19 +38,25 @@ interface AppStateContextValue {
 
 const AppStateContext = createContext<AppStateContextValue | null>(null);
 
-const LAST_WALLET_STORAGE_KEY = 'longtail_last_public_solana_address';
+const LAST_WALLET_STORAGE_KEY = 'bagsight_last_public_solana_address';
 
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
 
-  const initialStored = (() => {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // A wallet in the URL (shared link) wins over the one remembered in this tab.
+  const [initialStored] = useState<string>(() => {
+    const fromUrl = walletFromUrl(window.location.search);
+    if (fromUrl) return fromUrl;
     try {
       return sessionStorage.getItem(LAST_WALLET_STORAGE_KEY) ?? '';
     } catch {
       return '';
     }
-  })();
+  });
 
   const [walletInput, setWalletInput] = useState<string>(initialStored);
   const [activeWallet, setActiveWallet] = useState<string>(initialStored);
@@ -145,6 +161,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  // After a page reload the last wallet is remembered (sessionStorage) but its report is not:
+  // re-fetch it once so every page shows the wallet instead of an empty "paste a wallet" state.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    if (initialStored) void analyzeWallet(initialStored);
+  }, [initialStored, analyzeWallet]);
+
+  // Keep `?wallet=` on every page so the address bar is always a shareable link, and follow
+  // a different wallet if one is opened via a pasted link while the app is already running.
+  // Last wallet value this effect wrote to / accepted from the URL. Only a URL value that differs
+  // from it is a genuinely new link to follow; otherwise app state (e.g. "Clear") wins.
+  const syncedUrlWalletRef = useRef<string>(walletFromUrl(window.location.search));
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const inUrl = walletFromUrl(location.search);
+    if (inUrl && inUrl !== syncedUrlWalletRef.current && inUrl !== activeWallet) {
+      syncedUrlWalletRef.current = inUrl;
+      void analyzeWallet(inUrl);
+      return;
+    }
+    syncedUrlWalletRef.current = activeWallet;
+    const current = params.get(WALLET_QUERY_PARAM) ?? '';
+    if (current === activeWallet) return;
+    if (activeWallet) params.set(WALLET_QUERY_PARAM, activeWallet);
+    else params.delete(WALLET_QUERY_PARAM);
+    const qs = params.toString();
+    navigate({ pathname: location.pathname, search: qs ? `?${qs}` : '', hash: location.hash }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, location.search, activeWallet]);
 
   useEffect(() => {
     if (status?.database.reachable) {

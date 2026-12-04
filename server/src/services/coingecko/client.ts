@@ -30,7 +30,7 @@ import type {
 } from './types.js';
 
 /**
- * Dedicated CoinGecko Pro API v3 service for LONG TAIL (Solana-focused).
+ * Dedicated CoinGecko Pro API v3 service for Bagsight (Solana-focused).
  *
  * Every endpoint path, query parameter, and response structure matches the
  * verified CoinGecko Pro API v3 OpenAPI specification.

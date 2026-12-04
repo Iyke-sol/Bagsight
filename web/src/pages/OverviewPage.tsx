@@ -23,6 +23,8 @@ import {
   SetupNotice,
   Skeleton,
   WalletSearchBar,
+  ImpostorBadge,
+  LoadingSteps, WALLET_LOADING_STEPS,
 } from '../components/ui';
 import {
   formatPct,
@@ -104,7 +106,7 @@ export function OverviewPage() {
       {status && !status.coingecko.configured && (
         <SetupNotice
           title="CoinGecko Analyst API Key Required"
-          description="LONG TAIL enforces a strict zero-dummy-data policy. Configure your CoinGecko Analyst / Pro API key in server/.env to enable real-time Solana wallet valuation, pool reserve slippage modeling, RWA markets, and market briefings."
+          description="Bagsight enforces a strict zero-dummy-data policy. Configure your CoinGecko Analyst / Pro API key in server/.env to enable real-time Solana wallet valuation, pool reserve slippage modeling, RWA markets, and market briefings."
           envVars={['COINGECKO_API_KEY']}
           onRetry={() => void refreshStatus()}
         />
@@ -118,17 +120,7 @@ export function OverviewPage() {
       )}
 
       {/* Wallet Loading Skeleton */}
-      {walletLoading && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {[1, 2, 3, 4].map((n) => (
-            <div key={n} className="bg-[#0E1217] border border-[#1C232D] rounded-md p-4 space-y-2.5">
-              <Skeleton className="h-3 w-28" />
-              <Skeleton className="h-7 w-36" />
-              <Skeleton className="h-3 w-44" />
-            </div>
-          ))}
-        </div>
-      )}
+      {walletLoading && <LoadingSteps title="Analyzing wallet" steps={WALLET_LOADING_STEPS} />}
 
       {/* Tracked Wallet KPI Strip & Performance Chart */}
       {walletReport && !walletLoading && (
@@ -296,6 +288,7 @@ export function OverviewPage() {
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="text-xs font-semibold text-[#E6EAEF] truncate">{h.symbol}</span>
+                            <ImpostorBadge impostor={h.impostor} />
                             <span className="text-[10px] font-mono text-[#6E7B8F]">
                               {h.portfolioWeightPct.toFixed(1)}%
                             </span>

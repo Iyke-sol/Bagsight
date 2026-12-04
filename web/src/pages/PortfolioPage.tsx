@@ -13,6 +13,8 @@ import {
   Skeleton,
   TooltipInfo,
   WalletSearchBar,
+  ImpostorBadge,
+  LoadingSteps, WALLET_LOADING_STEPS,
 } from '../components/ui';
 import { formatPct, formatQuantity, formatSignedUsd, formatTokenPrice, formatUsd, shortenAddress } from '../lib/format';
 
@@ -122,12 +124,7 @@ export function PortfolioPage() {
         </div>
       )}
 
-      {walletLoading && (
-        <div className="space-y-3">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-72" />
-        </div>
-      )}
+      {walletLoading && <LoadingSteps title="Analyzing wallet" steps={WALLET_LOADING_STEPS} />}
 
       {!walletReport && !walletLoading && status?.coingecko.configured && (
         <EmptyState
@@ -174,7 +171,7 @@ export function PortfolioPage() {
           </div>
 
           <div className="bg-[#0D1218] border border-[#1E2733] rounded-md px-4 py-3 text-xs text-[#94A0B2] flex items-start gap-2.5">
-            <TooltipInfo text="LONG TAIL distinguishes two-sided pool TVL (reserve_in_usd) from actual counter-side exit liquidity (quote_token_liquidity_usd / base_token_liquidity_usd)." />
+            <TooltipInfo text="Bagsight distinguishes two-sided pool TVL (reserve_in_usd) from actual counter-side exit liquidity (quote_token_liquidity_usd / base_token_liquidity_usd)." />
             <p className="leading-relaxed">
               <strong className="text-[#DCE3EC]">Methodology Disclosure:</strong>{' '}
               {walletReport.liquidationSummary.methodologyNote} Click any row's chevron to inspect pool-by-pool KKT route allocations, counter-side reserves, and calculation assumptions.
@@ -290,6 +287,17 @@ export function PortfolioPage() {
                                   {h.symbol}
                                 </Link>
                                 <div className="text-[11px] text-[#6E7B8F] truncate max-w-[160px]">{h.name}</div>
+                                {h.impostor && (
+                                  <div className="mt-1 flex flex-col items-start gap-0.5">
+                                    <ImpostorBadge impostor={h.impostor} />
+                                    <Link
+                                      to={`/tokens/${encodeURIComponent(h.impostor.likelyOriginal.address)}`}
+                                      className="text-[10px] text-amber-300/80 hover:text-amber-200 underline underline-offset-2"
+                                    >
+                                      View listed {h.impostor.likelyOriginal.symbol}
+                                    </Link>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </td>

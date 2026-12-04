@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { ArrowLeft, Bot, ExternalLink, FileCheck2, PlusCircle, ShieldCheck } from 'lucide-react';
-import { api, ApiClientError, type CitedStatement, type EvidencePacket } from '../lib/api';
+import { api, ApiClientError, type CitedStatement, type EvidencePacket, type ImpostorAssessment } from '../lib/api';
 import {
   CitedText,
   EmptyState,
@@ -21,6 +21,8 @@ import {
   MetricCard,
   Panel,
   Skeleton,
+  ImpostorBadge,
+  LoadingSteps, HOLDING_LOADING_STEPS,
 } from '../components/ui';
 import {
   formatPct,
@@ -71,15 +73,7 @@ export function HoldingDetailPage() {
   if (loading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-12 w-80" />
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-        </div>
-        <Skeleton className="h-44" />
-        <Skeleton className="h-72" />
+        <LoadingSteps title="Analyzing token" steps={HOLDING_LOADING_STEPS} />
       </div>
     );
   }
@@ -95,6 +89,7 @@ export function HoldingDetailPage() {
     );
   }
 
+  const impostor = (data.impostor as ImpostorAssessment | null | undefined) ?? null;
   const token = data.token as {
     address: string;
     name: string;
@@ -236,6 +231,24 @@ export function HoldingDetailPage() {
       {watchMsg && (
         <div className="px-3.5 py-2 rounded bg-emerald-950/40 border border-emerald-500/30 text-xs text-emerald-200">
           {watchMsg}
+        </div>
+      )}
+
+      {impostor && (
+        <div className="px-4 py-3 rounded-md border border-amber-500/40 bg-amber-950/30 text-xs text-amber-100 flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 max-w-3xl">
+            <ImpostorBadge impostor={impostor} />
+            <p>
+              {impostor.reason} Two projects can share a ticker, so check the mint address before trusting this
+              token&apos;s price or exit value.
+            </p>
+          </div>
+          <Link
+            to={`/tokens/${encodeURIComponent(impostor.likelyOriginal.address)}`}
+            className="shrink-0 px-2.5 py-1 rounded border border-amber-500/40 hover:bg-amber-500/15 text-[11px] font-mono text-amber-200"
+          >
+            View listed {impostor.likelyOriginal.symbol} →
+          </Link>
         </div>
       )}
 

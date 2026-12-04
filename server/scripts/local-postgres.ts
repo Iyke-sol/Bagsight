@@ -12,7 +12,7 @@ const dataDir = path.resolve(process.cwd(), '.pgdata');
 const port = Number(process.env.LOCAL_PG_PORT ?? 5433);
 const user = 'postgres';
 const password = process.env.LOCAL_PG_PASSWORD ?? 'postgres';
-const dbName = 'longtail';
+const dbName = 'bagsight';
 
 async function main() {
   const pg = new EmbeddedPostgres({
@@ -35,7 +35,7 @@ async function main() {
 
   const url = `postgresql://${user}:${password}@127.0.0.1:${port}/${dbName}?schema=public`;
   console.log('\n==============================================================');
-  console.log('LONG TAIL — Embedded PostgreSQL running');
+  console.log('Bagsight — Embedded PostgreSQL running');
   console.log(`DATABASE_URL=${url}`);
   console.log('Keep this terminal open, set DATABASE_URL in server/.env, and run:');
   console.log('  npm run db:push --workspace server');

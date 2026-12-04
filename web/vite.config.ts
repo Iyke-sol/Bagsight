@@ -5,13 +5,13 @@ import tailwindcss from '@tailwindcss/vite';
 /**
  * Vite configuration.
  * Security hardening:
- *  - `envPrefix` is locked to `LONGTAIL_PUBLIC_` so accidental `VITE_*` variables
+ *  - `envPrefix` is locked to `BAGSIGHT_PUBLIC_` so accidental `VITE_*` variables
  *    can never leak server secrets into the browser bundle.
  *  - `/api` is proxied to the Node backend in local development.
  */
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  envPrefix: 'LONGTAIL_PUBLIC_',
+  envPrefix: 'BAGSIGHT_PUBLIC_',
   server: {
     port: 5173,
     strictPort: true,

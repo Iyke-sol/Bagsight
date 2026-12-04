@@ -1,5 +1,5 @@
 /**
- * LONG TAIL — Paper Value vs Exit Value Engine
+ * Bagsight — Paper Value vs Exit Value Engine
  *
  * Signature methodology:
  *  1. Never confuses total pool TVL (`reserve_in_usd`) with one-sided executable exit

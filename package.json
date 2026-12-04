@@ -1,8 +1,8 @@
 {
-  "name": "long-tail",
+  "name": "bagsight",
   "version": "1.0.0",
   "private": true,
-  "description": "LONG TAIL — Solana portfolio intelligence: paper value vs exit value, evidence-locked AI research agent.",
+  "description": "Bagsight — Solana portfolio intelligence: paper value vs exit value, evidence-locked AI research agent.",
   "workspaces": [
     "server",
     "web"

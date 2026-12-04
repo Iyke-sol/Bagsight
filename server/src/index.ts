@@ -17,7 +17,7 @@ const server = app.listen(config.PORT, config.HOST, () => {
       databaseConfigured: config.databaseConfigured,
       llmConfigured: config.llmConfigured,
     },
-    'LONG TAIL backend listening',
+    'Bagsight backend listening',
   );
 
   liveStream.start();
@@ -25,7 +25,7 @@ const server = app.listen(config.PORT, config.HOST, () => {
 });
 
 const shutdown = async (signal: string) => {
-  logger.info({ signal }, 'Shutting down LONG TAIL backend');
+  logger.info({ signal }, 'Shutting down Bagsight backend');
   stopBackgroundWorkers();
   liveStream.stop();
   server.close(async () => {

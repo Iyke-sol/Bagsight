@@ -25,7 +25,7 @@ export const logger = pino({
     ],
     censor: '[redacted]',
   },
-  base: { service: 'long-tail-api' },
+  base: { service: 'bagsight-api' },
 });
 
 const SECRET_PATTERNS: RegExp[] = [];
