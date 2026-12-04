@@ -183,14 +183,14 @@ export function PortfolioPage() {
             title={`Holdings & Liquidation Matrix (${filteredHoldings.length})`}
             right={
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
+                <div className="relative flex-1 min-w-[9rem] sm:flex-none">
                   <Search className="w-3.5 h-3.5 text-[#5D6B7E] absolute left-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter symbol or mint…"
-                    className="pl-8 pr-2.5 py-1 bg-[#090B0E] border border-[#242E3D] rounded text-xs font-mono text-[#E6EAEF] w-44 focus:outline-none focus:border-emerald-500/60"
+                    className="pl-8 pr-2.5 py-1 bg-[#090B0E] border border-[#242E3D] rounded text-xs font-mono text-[#E6EAEF] w-full sm:w-44 focus:outline-none focus:border-emerald-500/60"
                   />
                 </div>
                 <select

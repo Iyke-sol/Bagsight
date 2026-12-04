@@ -183,9 +183,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip">
         <header className="h-14 px-4 lg:px-6 border-b border-[#1C232D] bg-[#0B0E13]/90 flex items-center justify-between gap-3 sticky top-0 z-30">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 shrink-0 sm:shrink">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
@@ -194,13 +194,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="text-xs font-medium text-[#94A0B2] truncate">
+            <div className="hidden sm:block text-xs font-medium text-[#94A0B2] truncate">
               {NAV_ITEMS.find((n) => (n.end ? location.pathname === '/' : location.pathname.startsWith(n.to)))?.label ??
                 (location.pathname.startsWith('/tokens/') ? 'Holding Intelligence' : 'Terminal')}
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {/* Sticky header attribution: covers metric cards and any data outside a Panel at every scroll position */}
             <CoinGeckoAttribution className="whitespace-nowrap" />
             {walletReport && (

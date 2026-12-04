@@ -54,15 +54,16 @@ export function Panel({
   /** Show "Data by CoinGecko API". Set false only for panels that render no CoinGecko data (forms, config). */
   attribution?: boolean;
 }) {
+  // On phones the header's right-hand controls wrap under the title instead of widening the page.
   return (
     <section className={`bg-[#0E1217] border border-[#1C232D] rounded-md ${className}`}>
       {(title || right) && (
-        <header className="px-4 py-3 border-b border-[#1C232D] flex items-center justify-between gap-3">
-          <div>
-            {title && <h2 className="text-xs font-semibold uppercase tracking-wider text-[#C6D0DC]">{title}</h2>}
-            {subtitle && <p className="text-xs text-[#6E7B8F] mt-0.5">{subtitle}</p>}
+        <header className="px-4 py-3 border-b border-[#1C232D] flex flex-wrap items-start sm:items-center justify-between gap-x-3 gap-y-2">
+          <div className="min-w-0 flex-1 basis-48">
+            {title && <h2 className="text-xs font-semibold uppercase tracking-wider text-[#C6D0DC] break-words">{title}</h2>}
+            {subtitle && <p className="text-xs text-[#6E7B8F] mt-0.5 break-words">{subtitle}</p>}
           </div>
-          {right && <div className="flex items-center gap-2 shrink-0">{right}</div>}
+          {right && <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full sm:shrink-0">{right}</div>}
         </header>
       )}
       <div className={noPadding ? '' : 'p-4'}>{children}</div>
