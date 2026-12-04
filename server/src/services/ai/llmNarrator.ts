@@ -44,6 +44,13 @@ export interface LlmChoiceMessage {
 const ENDPOINT_COOLDOWN_MS = 5 * 60_000;
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 const cooldownUntil = new Map<string, number>();
+/**
+ * HTTP 429 (rate limit / quota exhausted) is not fixed by retrying a second later. After one,
+ * skip that endpoint for a minute even when it is the only one, so pages fall back to the cited
+ * deterministic text immediately instead of spending seconds on doomed retries.
+ */
+const RATE_LIMIT_BACKOFF_MS = 60_000;
+const rateLimitedUntil = new Map<string, number>();
 let lastModelUsed: string | null = null;
 
 /** "provider/model" label of the endpoint behind the most recent successful completion. */
@@ -54,6 +61,7 @@ export function getLastLlmModelUsed(): string | null {
 /** Test hook: forget cooldowns between test cases. */
 export function resetLlmFailoverState(): void {
   cooldownUntil.clear();
+  rateLimitedUntil.clear();
   lastModelUsed = null;
 }
 
@@ -83,7 +91,12 @@ export async function callChatCompletion(opts: {
   }
 
   const now = Date.now();
-  const available = chain.filter((e) => (cooldownUntil.get(e.label) ?? 0) <= now);
+  if (chain.every((e) => (rateLimitedUntil.get(e.label) ?? 0) > now)) {
+    throw new Error('LLM provider returned HTTP 429 (rate limit or quota reached); pausing AI calls for a minute.');
+  }
+  const available = chain.filter(
+    (e) => (cooldownUntil.get(e.label) ?? 0) <= now && (rateLimitedUntil.get(e.label) ?? 0) <= now,
+  );
   const plan: Array<{ endpoint: (typeof chain)[number]; delayBeforeMs: number }> =
     chain.length === 1
       ? [0, 700, 1800].map((d) => ({ endpoint: chain[0]!, delayBeforeMs: d }))
@@ -138,6 +151,12 @@ export async function callChatCompletion(opts: {
         'LLM provider returned error',
       );
       lastError = `LLM provider returned HTTP ${res.status} for ${endpoint.label}.`;
+      if (res.status === 429) {
+        rateLimitedUntil.set(endpoint.label, Date.now() + RATE_LIMIT_BACKOFF_MS);
+        cooldownUntil.set(endpoint.label, Date.now() + ENDPOINT_COOLDOWN_MS);
+        if (chain.length === 1) break; // retrying the same endpoint seconds later cannot help
+        continue;
+      }
       if (RETRYABLE_STATUS.has(res.status)) {
         cooldownUntil.set(endpoint.label, Date.now() + ENDPOINT_COOLDOWN_MS);
         continue;

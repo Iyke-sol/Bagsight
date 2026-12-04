@@ -105,6 +105,38 @@ describe('LLM failover chain', () => {
     expect(groqBody).toContain('"tool_call_id":"t1"');
   });
 
+  it('single endpoint: a 429 is not retried, and the next call skips the LLM without a request', async () => {
+    vi.stubEnv('LLM_FALLBACK_MODEL', '');
+    vi.stubEnv('LLM_BACKUP_PROVIDER', '');
+    vi.resetModules();
+    for (const [k, v] of Object.entries(ENV)) if (!k.startsWith('LLM_BACKUP') && k !== 'LLM_FALLBACK_MODEL') vi.stubEnv(k, v);
+    const mod = await import('../src/services/ai/llmNarrator.js');
+    mod.resetLlmFailoverState();
+    stubFetch(() => new Response('{"error":{"code":429,"message":"quota"}}', { status: 429 }));
+
+    await expect(mod.callChatCompletion({ messages: [{ role: 'user', content: 'a' }] })).rejects.toThrow(/HTTP 429/);
+    expect(calls).toHaveLength(1);
+
+    calls = [];
+    await expect(mod.callChatCompletion({ messages: [{ role: 'user', content: 'b' }] })).rejects.toThrow(/pausing AI calls/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('single endpoint: a transient 503 is still retried', async () => {
+    vi.stubEnv('LLM_FALLBACK_MODEL', '');
+    vi.stubEnv('LLM_BACKUP_PROVIDER', '');
+    vi.resetModules();
+    for (const [k, v] of Object.entries(ENV)) if (!k.startsWith('LLM_BACKUP') && k !== 'LLM_FALLBACK_MODEL') vi.stubEnv(k, v);
+    const mod = await import('../src/services/ai/llmNarrator.js');
+    mod.resetLlmFailoverState();
+    let n = 0;
+    stubFetch(() => (++n < 2 ? overloaded() : okResponse('recovered')));
+
+    const msg = await mod.callChatCompletion({ messages: [{ role: 'user', content: 'x' }] });
+    expect(msg.content).toBe('recovered');
+    expect(calls).toHaveLength(2);
+  });
+
   it('throws a clear error when every endpoint is down', async () => {
     const { callChatCompletion } = await loadNarrator();
     stubFetch(() => overloaded());
