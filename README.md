@@ -5,6 +5,55 @@
 
 Built for the **CoinGecko API × Superteam Long Tail Hackathon** (Consumer Apps Track).
 
+Paste any Solana wallet address and Bagsight tells you two numbers: what the portfolio is worth on paper, and what you could realistically sell it for given the liquidity in Solana DEX pools right now. An AI agent explains what moved each holding, and every claim it makes links to the CoinGecko data behind it.
+
+## Try it
+
+Live app: **https://bagsight-fsp6.onrender.com** (free hosting: if it has been idle, the first load can take about a minute while the server wakes up).
+
+1. Paste a public Solana wallet address on the Overview page, or open this example wallet directly: [bagsight-fsp6.onrender.com/?wallet=FHpc…7wCT](https://bagsight-fsp6.onrender.com/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT)
+2. Read the headline ("Worth $X on paper. Realistically sellable for $Y.") and open Portfolio to see which holdings have no exit liquidity and which look like copycat tokens.
+3. Click any token to see why it moved, then click an `EV-…` receipt to see the exact CoinGecko data behind the sentence.
+4. Ask the AI Agent "What should worry me in this wallet?"
+
+No sign-up and no wallet connection. Bagsight only reads public data.
+
+## Screenshots
+
+| Paper value vs exit value | Holdings, exit liquidity and a possible impostor |
+|---|---|
+| ![Overview: worth $131,528 on paper, realistically sellable for $7,066](docs/screenshots/1-overview.png) | ![Portfolio table with a "Possible impostor" badge on a copycat pippin token](docs/screenshots/2-portfolio-impostor.png) |
+
+| Why a token moved, with its receipts | On a phone (393px) |
+|---|---|
+| ![Token page with the cited "Why did this token move?" summary and the evidence drawer open](docs/screenshots/3-why-it-moved-receipts.png) | <img src="docs/screenshots/4-mobile.png" alt="The paper vs exit headline on an iPhone-sized screen" width="260"> |
+
+## How CoinGecko API is used
+
+CoinGecko data drives every number in the app. The server calls the CoinGecko Pro API (Analyst plan, `x-cg-pro-api-key` header) through one cached, rate-limited client, and the browser never calls CoinGecko directly.
+
+| Feature | CoinGecko data behind it |
+|---|---|
+| Holdings, paper value, PnL, trades | Onchain wallet balances, wallet PnL, wallet trades and transfers for the Solana address |
+| Exit value | Each token's Solana pools with reserve composition, so the app can measure the counter-side liquidity a seller would actually receive |
+| "Why did this token move?" | Token data and info (GT score, mint and freeze authority), pool buy/sell volume, liquidity add/remove events, top holders and top traders, holders chart, OHLCV, coin news and insights, global market and Fear &amp; Greed |
+| Possible impostor badge | Onchain pool search by symbol, comparing the held mint with listed or far deeper tokens of the same name |
+| RWA tab | RWA list, markets, issuers, tickers and market charts for tokenized stocks, commodities, ETFs and pre-IPO proxies |
+| Overview market panel, briefs, alerts | Global market data, trending Solana pools, news, and token prices for watchlist alerts |
+
+When CoinGecko has no data for something (for example a pool with no recorded depth), the app shows "Insufficient data" and does not estimate it. Every screen that shows this data carries the "Data by CoinGecko API" attribution. The full endpoint list is in [section 8](#8-verified-coingecko-pro-api-endpoints--plan-notes).
+
+## How Solana is used
+
+Bagsight is built around Solana on-chain data:
+
+- The input is a Solana wallet address (validated as base58). The app reads that wallet's SPL token balances, swaps, transfers and PnL from Solana on-chain data, indexed by CoinGecko under the network ID `solana`.
+- Exit value is computed from the liquidity in the Solana DEX pools each token trades in (for example Raydium and PumpSwap pools, or any other Solana DEX that CoinGecko indexes), including how much SOL or stablecoin is on the other side of each pool.
+- Token pages use Solana-specific data: mint and freeze authority, SPL holder distribution, top traders, and liquidity events on Solana pools.
+- Impostor detection compares Solana mint addresses, because copycat tokens on Solana reuse a well-known ticker under a different mint.
+
+The app is read-only by design: it never asks for a wallet connection, a signature or a private key, and it rejects anything that looks like a seed phrase. Any direct Solana RPC code defaults to devnet (`SOLANA_CLUSTER=devnet`). The wallet data itself is mainnet data, read through CoinGecko's index.
+
 ---
 
 ## 1. Architecture Overview

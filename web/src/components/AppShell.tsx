@@ -185,7 +185,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Main viewport */}
       <div className="relative flex-1 flex flex-col min-w-0 overflow-x-clip">
         <div aria-hidden="true" className="bs-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[520px]" />
-        <header className="h-14 px-4 lg:px-6 border-b border-[#1C232D] bg-[#0B0E13]/90 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <header className="h-14 px-4 lg:px-6 border-b border-[#1C232D] bg-[#0B0E13] flex items-center justify-between gap-3 sticky top-0 z-30">
           <div className="flex items-center gap-3 min-w-0 shrink-0 sm:shrink">
             <button
               type="button"

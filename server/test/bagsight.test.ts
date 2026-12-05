@@ -337,3 +337,14 @@ describe('5. Backend API Security, Validation & Zero-Dummy-Data Honesty', () => 
     expect(RWA_MANDATORY_DISCLOSURE).toMatch(/NOT official spot/i);
   });
 });
+
+describe('formatPrice (why-it-moved text)', async () => {
+  const { formatPrice } = await import('../src/services/holdingIntelligence.js');
+  it('never uses scientific notation for tiny long-tail prices', () => {
+    expect(formatPrice(0.00095036)).toBe('0.0009504');
+    expect(formatPrice(0.0000000123456)).toBe('0.00000001235');
+    expect(formatPrice(0.5)).toBe('0.500000');
+    expect(formatPrice(131.5)).toBe('131.5000');
+    for (const v of [1e-3, 4.2e-7, 9.99e-12]) expect(formatPrice(v)).not.toMatch(/e/i);
+  });
+});

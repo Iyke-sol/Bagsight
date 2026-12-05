@@ -30,7 +30,9 @@ export function formatTokenPrice(price: number | null | undefined): string {
   if (price >= 1000) return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (price >= 1) return `$${price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
   if (price >= 0.0001) return `$${price.toFixed(6)}`;
-  return `$${price.toExponential(3)}`;
+  // Tiny long-tail prices: plain decimals with 4 significant digits, never "9.504e-4".
+  const decimals = Math.min(18, Math.ceil(-Math.log10(price)) + 3);
+  return `$${price.toFixed(decimals)}`;
 }
 
 export function formatQuantity(qty: number | null | undefined): string {

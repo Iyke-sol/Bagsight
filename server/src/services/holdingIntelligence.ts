@@ -727,8 +727,12 @@ function fmtCompact(n: number): string {
   return n.toFixed(2);
 }
 
-function formatPrice(p: number): string {
+/** Readable USD price: never scientific notation, ~4 significant digits for sub-cent tokens. */
+export function formatPrice(p: number): string {
+  if (!Number.isFinite(p) || p <= 0) return '0';
   if (p >= 1) return p.toFixed(4);
   if (p >= 0.001) return p.toFixed(6);
-  return p.toExponential(4);
+  // e.g. 0.00095036 -> "0.0009504", 0.0000000123456 -> "0.00000001235"
+  const decimals = Math.min(18, Math.ceil(-Math.log10(p)) + 3);
+  return p.toFixed(decimals);
 }
