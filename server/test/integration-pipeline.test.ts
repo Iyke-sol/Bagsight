@@ -565,16 +565,36 @@ describe('6. End-to-End Server Intelligence Pipeline', () => {
     }
   });
 
-  it('runs the Evidence-Locked AI Agent with verified citations and zero rejected IDs', async () => {
+  it('runs the rule-based research agent with verified citations and zero rejected IDs', async () => {
     const agentRes = await runIntelligenceAgent({
       question: 'What should worry me in this wallet and which holding has the highest liquidity risk?',
       walletAddress: TEST_WALLET,
     });
 
-    expect(agentRes.toolCalls.length).toBeGreaterThanOrEqual(2);
+    expect(agentRes.mode).toBe('rule_based_evidence');
+    expect(agentRes.toolCalls.map((t) => t.tool)).toContain('inspect_wallet_portfolio');
     expect(agentRes.evidencePacket.items.length).toBeGreaterThanOrEqual(5);
+    // Both halves of the question are answered: the paper vs exit gap and the riskiest holding.
+    const text = agentRes.statements.map((s) => s.text).join(' ');
+    expect(text).toMatch(/on paper/i);
+    expect(text).toMatch(/most liquidity risk/i);
+    // Every sentence carries at least one valid receipt; nothing was rejected.
+    expect(agentRes.statements.every((s) => s.evidenceIds.length > 0)).toBe(true);
     expect(agentRes.validation.usedEvidenceIds.length).toBeGreaterThan(0);
     expect(agentRes.validation.rejectedCitationIds).toEqual([]);
+    expect(agentRes.validation.rejectedUncitedCount).toBe(0);
+  });
+
+  it('classifies agent questions into the right intent', async () => {
+    const { classifyAgentIntent } = await import('../src/services/ai/agent.js');
+    const w = { hasWallet: true, hasToken: false };
+    expect(classifyAgentIntent('What should worry me in this wallet?', w)).toBe('wallet_risks');
+    expect(classifyAgentIntent('Which holding has the highest liquidity risk?', w)).toBe('riskiest_holding');
+    expect(classifyAgentIntent('Why did my largest holding move over the last 24 hours?', w)).toBe('why_moved');
+    expect(classifyAgentIntent('Which assets in this portfolio are experiencing unusual trading activity?', w)).toBe('unusual_activity');
+    expect(classifyAgentIntent('Explain my portfolio paper value versus realistic exit value.', w)).toBe('paper_vs_exit');
+    expect(classifyAgentIntent('Summarize current market sentiment, Fear & Greed, and RWA activity.', w)).toBe('rwa');
+    expect(classifyAgentIntent('How is the market today?', { hasWallet: false, hasToken: false })).toBe('market');
   });
 
   it('retrieves RWA Stocks, Commodities, ETFs, and Pre-IPO category assets with mandatory disclosure', async () => {

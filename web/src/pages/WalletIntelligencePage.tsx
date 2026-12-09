@@ -58,7 +58,7 @@ export function WalletIntelligencePage() {
       <div>
         <h1 className="text-lg font-semibold text-[#EEF2F6]">Wallet Behaviour & Deterministic Archetypes</h1>
         <p className="text-xs text-[#7A8799] mt-0.5">
-          Rule-based behavioural classification computed strictly from retrieved Solana DEX trades, PnL records, and holding concentration — zero LLM labelling.
+          Rule-based behavioural classification computed strictly from retrieved Solana DEX trades, PnL records, and holding concentration. No AI is involved in the label.
         </p>
       </div>
 

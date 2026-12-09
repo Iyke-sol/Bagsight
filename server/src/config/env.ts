@@ -5,7 +5,7 @@ import { z } from 'zod';
  *
  * - Every secret is read ONLY here, on the server.
  * - Secrets are never logged; `describeConfig()` returns a redacted view.
- * - Missing optional integrations (LLM, database) put the app into an
+ * - Missing optional integrations (database) put the app into an
  *   explicit "not configured" state instead of silently faking behaviour.
  */
 
@@ -44,24 +44,6 @@ const EnvSchema = z.object({
     .default('false')
     .transform((v) => v === 'true'),
 
-  // ---- LLM (OpenAI-compatible chat completions with tool calling) -------
-  LLM_PROVIDER: z.enum(['openai', 'gemini', 'openrouter', 'groq', 'custom']).optional(),
-  LLM_API_KEY: optionalString,
-  LLM_MODEL: optionalString,
-  /** Optional second model on the same provider, tried when LLM_MODEL is overloaded (429/5xx). */
-  LLM_FALLBACK_MODEL: optionalString,
-  /** Only used when LLM_PROVIDER=custom. Must be https. */
-  LLM_BASE_URL: optionalString,
-  /**
-   * Optional backup on a DIFFERENT provider, used when every model on the primary provider is
-   * overloaded (e.g. a Gemini-wide "high demand" outage). Same provider names as LLM_PROVIDER.
-   */
-  LLM_BACKUP_PROVIDER: z.enum(['openai', 'gemini', 'openrouter', 'groq', 'custom']).optional(),
-  LLM_BACKUP_API_KEY: optionalString,
-  LLM_BACKUP_MODEL: optionalString,
-  /** Only used when LLM_BACKUP_PROVIDER=custom. Must be https. */
-  LLM_BACKUP_BASE_URL: optionalString,
-
   // ---- Solana (our own RPC / explorer / any future tx code) ------------------
   /**
    * Hackathon rule: devnet by default. Mainnet only on explicit opt-in.
@@ -98,21 +80,7 @@ const EnvSchema = z.object({
     .transform((v) => v === 'true'),
 });
 
-/** One OpenAI-compatible chat-completions target. The API key never leaves the server. */
-export interface LlmEndpoint {
-  /** Short, non-secret label for logs and the UI, e.g. "gemini/gemini-2.5-flash". */
-  label: string;
-  provider: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
-
 export type AppConfig = z.infer<typeof EnvSchema> & {
-  llmBaseUrl?: string;
-  llmConfigured: boolean;
-  /** Ordered failover chain: primary model, same-provider fallback model, backup provider. */
-  llmEndpoints: LlmEndpoint[];
   coingeckoConfigured: boolean;
   databaseConfigured: boolean;
   solanaRpcUrl: string;
@@ -125,13 +93,6 @@ const SOLANA_RPC_PRESETS: Record<'devnet' | 'testnet' | 'mainnet-beta' | 'localn
   testnet: 'https://api.testnet.solana.com',
   'mainnet-beta': 'https://api.mainnet-beta.solana.com',
   localnet: 'http://127.0.0.1:8899',
-};
-
-const LLM_PRESETS: Record<string, string> = {
-  openai: 'https://api.openai.com/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
-  openrouter: 'https://openrouter.ai/api/v1',
-  groq: 'https://api.groq.com/openai/v1',
 };
 
 function load(): AppConfig {
@@ -149,33 +110,6 @@ function load(): AppConfig {
   }
   const env = parsed.data;
 
-  const resolveBaseUrl = (provider: string | undefined, customUrl: string | undefined): string | undefined => {
-    if (provider === 'custom') {
-      return customUrl && /^https:\/\//.test(customUrl) ? customUrl.replace(/\/$/, '') : undefined;
-    }
-    return provider ? LLM_PRESETS[provider] : undefined;
-  };
-  const llmBaseUrl = resolveBaseUrl(env.LLM_PROVIDER, env.LLM_BASE_URL);
-
-  const llmEndpoints: LlmEndpoint[] = [];
-  if (env.LLM_PROVIDER && llmBaseUrl && env.LLM_API_KEY && env.LLM_MODEL) {
-    const base = { provider: env.LLM_PROVIDER, baseUrl: llmBaseUrl, apiKey: env.LLM_API_KEY };
-    llmEndpoints.push({ ...base, model: env.LLM_MODEL, label: `${env.LLM_PROVIDER}/${env.LLM_MODEL}` });
-    if (env.LLM_FALLBACK_MODEL && env.LLM_FALLBACK_MODEL !== env.LLM_MODEL) {
-      llmEndpoints.push({ ...base, model: env.LLM_FALLBACK_MODEL, label: `${env.LLM_PROVIDER}/${env.LLM_FALLBACK_MODEL}` });
-    }
-  }
-  const backupBaseUrl = resolveBaseUrl(env.LLM_BACKUP_PROVIDER, env.LLM_BACKUP_BASE_URL);
-  if (env.LLM_BACKUP_PROVIDER && backupBaseUrl && env.LLM_BACKUP_API_KEY && env.LLM_BACKUP_MODEL) {
-    llmEndpoints.push({
-      provider: env.LLM_BACKUP_PROVIDER,
-      baseUrl: backupBaseUrl,
-      apiKey: env.LLM_BACKUP_API_KEY,
-      model: env.LLM_BACKUP_MODEL,
-      label: `${env.LLM_BACKUP_PROVIDER}/${env.LLM_BACKUP_MODEL}`,
-    });
-  }
-
   let sessionSecret = env.SESSION_SECRET;
   if (!sessionSecret || sessionSecret.length < 32) {
     if (env.NODE_ENV === 'production') {
@@ -187,9 +121,6 @@ function load(): AppConfig {
 
   return {
     ...env,
-    llmBaseUrl,
-    llmConfigured: llmEndpoints.length > 0,
-    llmEndpoints,
     coingeckoConfigured: Boolean(env.COINGECKO_API_KEY),
     databaseConfigured: Boolean(env.DATABASE_URL),
     solanaRpcUrl: env.SOLANA_RPC_URL ?? SOLANA_RPC_PRESETS[env.SOLANA_CLUSTER],
@@ -214,13 +145,6 @@ export function describeConfig() {
   return {
     environment: config.NODE_ENV,
     coingecko: { configured: config.coingeckoConfigured, plan: 'pro-api (x-cg-pro-api-key)' },
-    llm: {
-      configured: config.llmConfigured,
-      provider: config.LLM_PROVIDER ?? null,
-      model: config.llmConfigured ? config.LLM_MODEL : null,
-      // Labels only (provider/model), never keys or URLs.
-      failoverChain: config.llmEndpoints.map((e) => e.label),
-    },
     database: { configured: config.databaseConfigured },
     jobs: { enabled: config.JOBS_ENABLED, timezone: config.BRIEF_TIMEZONE },
     // RPC URL is not exposed: a custom one may embed a provider key.

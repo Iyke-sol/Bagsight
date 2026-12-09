@@ -28,7 +28,7 @@ const NAV_ITEMS = [
   { to: '/rwa', label: 'RWA Markets', icon: Globe2 },
   { to: '/watchlist', label: 'Watchlist', icon: Bell },
   { to: '/briefs', label: 'Briefs', icon: FileText },
-  { to: '/agent', label: 'AI Agent', icon: Bot },
+  { to: '/agent', label: 'Research Agent', icon: Bot },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
 

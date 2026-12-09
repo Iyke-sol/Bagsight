@@ -72,10 +72,8 @@ export function SettingsPage() {
                   <dd className="font-mono text-[#EEF2F6]">{status.environment}</dd>
                 </div>
                 <div className="flex justify-between">
-                  <dt className="text-[#7A8799]">AI Agent LLM Provider</dt>
-                  <dd className="font-mono text-[#EEF2F6]">
-                    {status.llm.configured ? `${status.llm.provider} (${status.llm.model})` : 'Not configured (Deterministic mode)'}
-                  </dd>
+                  <dt className="text-[#7A8799]">Research agent</dt>
+                  <dd className="font-mono text-[#EEF2F6]">Rule-based, CoinGecko data only</dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-[#7A8799]">Solana Cluster (own RPC)</dt>
@@ -107,7 +105,7 @@ export function SettingsPage() {
               <ul className="space-y-2 text-xs text-[#B8C4D4]">
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>API keys (`x-cg-pro-api-key`, `LLM_API_KEY`) isolated strictly on Node.js server.</span>
+                  <span>The CoinGecko API key (`x-cg-pro-api-key`) stays on the Node.js server.</span>
                 </li>
                 <li className="flex items-center gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />

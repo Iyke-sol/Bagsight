@@ -292,7 +292,7 @@ apiRouter.get('/tokens/:address/intelligence', heavyLimiter, async (req, res, ne
 
 // ---- 5. Evidence-Locked AI Research Agent ----------------------------------
 apiRouter.get('/agent/suggestions', (_req, res) => {
-  res.json({ suggestions: SUGGESTED_AGENT_QUESTIONS, llmConfigured: config.llmConfigured });
+  res.json({ suggestions: SUGGESTED_AGENT_QUESTIONS });
 });
 
 const AgentBodySchema = z.object({

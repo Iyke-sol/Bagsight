@@ -2,31 +2,23 @@ import crypto from 'node:crypto';
 import { config } from '../../config/env.js';
 import { isValidSolanaAddress } from '../../lib/validation.js';
 import { AppError, notConfigured } from '../../lib/errors.js';
-import { analyzeSolanaWallet } from '../walletIntelligence.js';
-import { getHoldingIntelligence } from '../holdingIntelligence.js';
+import { analyzeSolanaWallet, type WalletIntelligenceReport } from '../walletIntelligence.js';
+import { getHoldingIntelligence, type HoldingIntelligenceReport } from '../holdingIntelligence.js';
 import { coingeckoService } from '../coingecko/client.js';
 import { toNum } from '../coingecko/types.js';
-import {
-  validateCitedProse,
-  type CitedStatement,
-  type EvidenceItem,
-  type EvidencePacket,
-} from '../evidence.js';
-import { callChatCompletion, getLastLlmModelUsed, type ChatMessage, type ToolSpec } from './llmNarrator.js';
+import { validateCitedProse, type CitedStatement, type EvidenceItem, type EvidencePacket } from '../evidence.js';
 
 /**
- * Bagsight — Evidence-Locked AI Research Agent
+ * Bagsight research agent (rule-based, no LLM).
  *
- * Architecture:
- *  1. Operates ONLY through a fixed registry of read-only server data tools.
- *  2. Every tool call appends verifiable `EvidenceItem` records (`EV-AG-*`) to the
- *     request's `EvidencePacket`.
- *  3. The LLM is forbidden from asserting facts outside `EvidencePacket`, and every
- *     output passes through `validateCitedProse` which strips hallucinated IDs,
- *     drops uncited claims, and rewrites causal overreach.
- *  4. When `LLM_API_KEY` is not configured, the service explicitly discloses that no
- *     LLM provider is connected and synthesizes a strictly deterministic, cited
- *     research readout from the same verified CoinGecko tools.
+ * 1. Classifies the question into an intent with plain keyword rules.
+ * 2. Runs only the read-only CoinGecko data tools that intent needs. Each tool adds numbered
+ *    evidence items (receipts) to the request's EvidencePacket.
+ * 3. Writes the answer from those results with sentence templates. Every sentence cites the
+ *    receipts it was built from, and the whole answer still passes `validateCitedProse`, so a
+ *    sentence without a valid receipt cannot reach the user.
+ *
+ * Nothing here calls a language model: the same question on the same data gives the same answer.
  */
 
 export interface AgentQueryInput {
@@ -42,9 +34,18 @@ export interface AgentToolCallRecord {
   evidenceAdded: number;
 }
 
+export type AgentIntent =
+  | 'wallet_risks'
+  | 'riskiest_holding'
+  | 'why_moved'
+  | 'unusual_activity'
+  | 'paper_vs_exit'
+  | 'market'
+  | 'rwa';
+
 export interface AgentResponsePayload {
-  mode: 'llm_evidence_locked' | 'deterministic_evidence_fallback';
-  llmConfigured: boolean;
+  mode: 'rule_based_evidence';
+  intent: AgentIntent;
   question: string;
   answerMarkdown: string;
   statements: CitedStatement[];
@@ -61,79 +62,6 @@ export interface AgentResponsePayload {
   disclosure: string;
 }
 
-const AGENT_TOOLS: ToolSpec[] = [
-  {
-    type: 'function',
-    function: {
-      name: 'inspect_wallet_portfolio',
-      description:
-        'Retrieve real Solana wallet holdings, paper value vs estimated exit value, liquidation gap, liquidity risks, PnL, and behavioural archetype.',
-      parameters: {
-        type: 'object',
-        properties: {
-          wallet_address: { type: 'string', description: 'Public Solana base58 wallet address' },
-        },
-        required: ['wallet_address'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'inspect_holding_intelligence',
-      description:
-        'Retrieve deep intelligence on a Solana token mint: price changes, buy/sell volume flow, LP add/remove events, GT safety score, mint/freeze authorities, top holders, and CoinGecko news/insights.',
-      parameters: {
-        type: 'object',
-        properties: {
-          token_address: { type: 'string', description: 'Solana SPL token mint address' },
-        },
-        required: ['token_address'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'inspect_global_market_and_news',
-      description:
-        'Retrieve Crypto Fear & Greed Index, global market cap & 24h volume change, latest CoinGecko news, and Coin Insights.',
-      parameters: {
-        type: 'object',
-        properties: {
-          coin_id: { type: 'string', description: 'Optional CoinGecko coin_id filter for news/insights' },
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'inspect_solana_trending_pools',
-      description: 'Retrieve trending Solana DEX pools with 24h volume, reserve depth, and price changes.',
-      parameters: {
-        type: 'object',
-        properties: {
-          duration: { type: 'string', enum: ['1h', '6h', '24h'], description: 'Trending window' },
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'inspect_rwa_markets',
-      description: 'Retrieve aggregated on-chain tokenized RWA market metrics (stocks, commodities, ETFs).',
-      parameters: {
-        type: 'object',
-        properties: {
-          asset_type: { type: 'string', enum: ['stock', 'commodity', 'etf'] },
-        },
-      },
-    },
-  },
-];
-
 export const SUGGESTED_AGENT_QUESTIONS: string[] = [
   'What should worry me in this wallet?',
   'Which holding has the highest liquidity risk?',
@@ -142,6 +70,66 @@ export const SUGGESTED_AGENT_QUESTIONS: string[] = [
   'Explain my portfolio paper value versus realistic exit value.',
   'Summarize current market sentiment, Fear & Greed, and RWA activity.',
 ];
+
+const DISCLOSURE =
+  'Answer written by fixed rules from live CoinGecko data. Every sentence links to the receipt it was built from. Informational only, not financial advice.';
+
+// ---------------------------------------------------------------- intent rules
+
+const RISKIEST_RE = /(highest|most|biggest|greatest)\s+(liquidity\s+)?risk|riskiest|least liquid|hardest to sell|can'?t sell|illiquid/;
+
+/** Exported for tests. Order matters: the first matching rule wins. */
+export function classifyAgentIntent(question: string, ctx: { hasWallet: boolean; hasToken: boolean }): AgentIntent {
+  const q = question.toLowerCase();
+  if (/\b(rwa|rwas|tokeni[sz]ed|stocks?|commodit|gold|etfs?|pre-?ipo)\b/.test(q) && !/\bworry|risk\b/.test(q)) return 'rwa';
+  // Wallet questions keep their intent even with no wallet loaded, so the answer can say
+  // "paste a wallet first" instead of answering a different question.
+  if (RISKIEST_RE.test(q)) return !ctx.hasWallet && ctx.hasToken ? 'why_moved' : 'riskiest_holding';
+  if (/\bwhy\b|\bmoved?\b|\bmoving\b|pump|dump|\bdrop|declin|rall(y|ied)|\bspike/.test(q)) return 'why_moved';
+  if (/unusual|activity|volume|trending|hot\b/.test(q)) return 'unusual_activity';
+  if (/paper|exit|sellable|liquidat|realistic|actually (get|sell)|worth/.test(q)) {
+    return !ctx.hasWallet && ctx.hasToken ? 'why_moved' : 'paper_vs_exit';
+  }
+  if (/market|sentiment|fear|greed|news|macro|overall|global/.test(q) && !ctx.hasWallet && !ctx.hasToken) return 'market';
+  if (/market|sentiment|fear|greed|news|macro/.test(q) && !/wallet|portfolio|holding|my\b/.test(q)) return 'market';
+  if (ctx.hasWallet) return 'wallet_risks';
+  if (ctx.hasToken) return 'why_moved';
+  return 'market';
+}
+
+// ---------------------------------------------------------------- formatting
+
+function usd(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return 'an unknown amount';
+  const a = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  if (a >= 1e9) return `${sign}$${(a / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${sign}$${(a / 1e6).toFixed(2)}M`;
+  if (a >= 1000) return `${sign}$${Math.round(a).toLocaleString('en-US')}`;
+  return `${sign}$${a.toFixed(2)}`;
+}
+
+function pct(v: number | null | undefined, digits = 1): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return 'n/a';
+  return `${v.toFixed(digits)}%`;
+}
+
+function signedPct(v: number): string {
+  return `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
+}
+
+function listJoin(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+const cite = (...ids: Array<string | undefined>) =>
+  ids
+    .filter((x): x is string => Boolean(x))
+    .map((id) => `[${id}]`)
+    .join('');
+
+// ---------------------------------------------------------------- agent
 
 export async function runIntelligenceAgent(input: AgentQueryInput): Promise<AgentResponsePayload> {
   if (!config.coingeckoConfigured) {
@@ -153,381 +141,333 @@ export async function runIntelligenceAgent(input: AgentQueryInput): Promise<Agen
     throw new AppError('VALIDATION_ERROR', 'Question must be between 1 and 1000 characters.', 400);
   }
   if (input.walletAddress && !isValidSolanaAddress(input.walletAddress)) {
-    throw new AppError('VALIDATION_ERROR', 'Invalid Solana wallet address supplied to AI Agent.', 400);
+    throw new AppError('VALIDATION_ERROR', 'Invalid Solana wallet address supplied to the research agent.', 400);
   }
   if (input.tokenAddress && !isValidSolanaAddress(input.tokenAddress)) {
-    throw new AppError('VALIDATION_ERROR', 'Invalid Solana token mint address supplied to AI Agent.', 400);
+    throw new AppError('VALIDATION_ERROR', 'Invalid Solana token mint address supplied to the research agent.', 400);
   }
+
+  const intent = classifyAgentIntent(question, { hasWallet: Boolean(input.walletAddress), hasToken: Boolean(input.tokenAddress) });
 
   const items: EvidenceItem[] = [];
   const toolCalls: AgentToolCallRecord[] = [];
   let seq = 1;
-  const nextId = (prefix: string) => `EV-${prefix}-${seq++}`;
 
-  const pushEvidence = (ev: Omit<EvidenceItem, 'id'>, prefix = 'AG'): EvidenceItem => {
-    const item: EvidenceItem = { id: nextId(prefix), ...ev };
-    items.push(item);
-    return item;
+  /** Copies a tool's evidence into this answer's packet; returns original-ID -> new-ID. */
+  const adopt = (source: EvidenceItem[], prefix: string): Map<string, string> => {
+    const map = new Map<string, string>();
+    for (const ev of source) {
+      const id = `EV-${prefix}-${seq++}`;
+      map.set(ev.id, id);
+      items.push({ ...ev, id });
+    }
+    return map;
   };
+  const push = (ev: Omit<EvidenceItem, 'id'>, prefix: string): string => {
+    const id = `EV-${prefix}-${seq++}`;
+    items.push({ id, ...ev });
+    return id;
+  };
+  const record = (tool: string, args: Record<string, unknown>, before: number) =>
+    toolCalls.push({ tool, args, evidenceAdded: items.length - before });
 
-  async function executeTool(name: string, rawArgs: Record<string, unknown>): Promise<unknown> {
+  // ---- tools (read-only, CoinGecko-backed)
+  const inspectWallet = async (addr: string) => {
     const before = items.length;
-    try {
-      if (name === 'inspect_wallet_portfolio') {
-        const addr = String(rawArgs.wallet_address ?? input.walletAddress ?? '').trim();
-        if (!isValidSolanaAddress(addr)) {
-          return { error: 'No valid Solana wallet address provided.' };
-        }
-        const report = await analyzeSolanaWallet(addr, { workspaceId: input.workspaceId });
-        for (const ev of report.evidencePacket.items) {
-          pushEvidence(
-            {
-              source: ev.source,
-              subject: ev.subject,
-              retrievedAt: ev.retrievedAt,
-              metric: ev.metric,
-              observedValue: ev.observedValue,
-              rawValue: ev.rawValue,
-              context: ev.context,
-              sourceRef: ev.sourceRef,
-            },
-            'WAL',
-          );
-        }
-        // Highlight riskiest holding explicitly if present
-        const riskiest = [...report.holdings]
-          .filter((h) => (h.paperValueUsd ?? 0) >= 10)
-          .sort((a, b) => (b.liquidation.liquidationGapPct ?? 100) - (a.liquidation.liquidationGapPct ?? 100))[0];
-        if (riskiest) {
-          pushEvidence(
-            {
-              source: 'Bagsight Liquidation Risk Ranker',
-              subject: `${riskiest.symbol} (${riskiest.address})`,
-              retrievedAt: report.fetchedAt,
-              metric: 'Highest Liquidation Slippage / Risk Holding',
-              observedValue: `${riskiest.symbol}: Paper $${(riskiest.paperValueUsd ?? 0).toFixed(2)} vs Exit ${riskiest.liquidation.estimatedExitValueUsd !== null ? `$${riskiest.liquidation.estimatedExitValueUsd.toFixed(2)} (${(riskiest.liquidation.liquidationGapPct ?? 0).toFixed(2)}% gap)` : 'Insufficient liquidity data'}`,
-              rawValue: riskiest.liquidation.liquidationGapPct ?? null,
-              context: riskiest.liquidation.explanation,
-              sourceRef: `/onchain/networks/solana/tokens/${riskiest.lookupMint}`,
-            },
-            'RISK',
-          );
-        }
-        toolCalls.push({ tool: name, args: { wallet_address: addr }, evidenceAdded: items.length - before });
-        return {
-          walletAddress: addr,
-          summary: report.summary,
-          archetype: { title: report.archetype.title, summary: report.archetype.summary },
-          topHoldings: report.holdings.slice(0, 8).map((h) => ({
-            symbol: h.symbol,
-            tokenAddress: h.lookupMint,
-            paperValueUsd: h.paperValueUsd,
-            exitValueUsd: h.liquidation.estimatedExitValueUsd,
-            gapPct: h.liquidation.liquidationGapPct,
-            risk: h.liquidation.riskLevel,
-            change24hPct: h.priceChange24hPct,
-          })),
-          availableEvidenceIds: items.slice(before).map((i) => ({ id: i.id, metric: i.metric, value: i.observedValue })),
-        };
-      }
-
-      if (name === 'inspect_holding_intelligence') {
-        const mint = String(rawArgs.token_address ?? input.tokenAddress ?? '').trim();
-        if (!isValidSolanaAddress(mint)) {
-          return { error: 'Invalid Solana token mint address.' };
-        }
-        const detail = await getHoldingIntelligence(mint);
-        for (const ev of detail.evidencePacket.items) {
-          pushEvidence(
-            {
-              source: ev.source,
-              subject: ev.subject,
-              retrievedAt: ev.retrievedAt,
-              metric: ev.metric,
-              observedValue: ev.observedValue,
-              rawValue: ev.rawValue,
-              context: ev.context,
-              sourceRef: ev.sourceRef,
-            },
-            'TOK',
-          );
-        }
-        toolCalls.push({ tool: name, args: { token_address: mint }, evidenceAdded: items.length - before });
-        return {
-          symbol: detail.token.symbol,
-          priceUsd: detail.token.priceUsd,
-          pricePerformance: detail.pricePerformance,
-          orderFlow: detail.orderFlow,
-          safety: detail.safety,
-          availableEvidenceIds: items.slice(before).map((i) => ({ id: i.id, metric: i.metric, value: i.observedValue })),
-        };
-      }
-
-      if (name === 'inspect_global_market_and_news') {
-        const coinId = typeof rawArgs.coin_id === 'string' && rawArgs.coin_id ? rawArgs.coin_id : undefined;
-        const [glob, news, ins] = await Promise.all([
-          coingeckoService.getGlobalMarket().catch(() => null),
-          coingeckoService.getNews({ coinId, perPage: 5 }).catch(() => null),
-          coingeckoService.getInsights({ coinId, perPage: 4 }).catch(() => null),
-        ]);
-        if (glob) {
-          const g = glob.data.data;
-          pushEvidence(
-            {
-              source: 'CoinGecko Pro /global',
-              subject: 'global_market',
-              retrievedAt: glob.fetchedAt,
-              metric: 'Global Crypto Market Cap, Volume & Fear/Greed',
-              observedValue: `Total Market Cap $${((g.total_market_cap.usd ?? 0) / 1e12).toFixed(2)}T (${g.market_cap_change_percentage_24h_usd.toFixed(2)}% 24h) | 24h Volume $${((g.total_volume.usd ?? 0) / 1e9).toFixed(2)}B | Fear & Greed: ${g.fear_and_greed_index?.value ?? 'N/A'}/100 (${g.fear_and_greed_index?.sentiment ?? 'N/A'})`,
-              rawValue: g.fear_and_greed_index?.value ?? null,
-              sourceRef: '/global',
-            },
-            'MAC',
-          );
-        }
-        for (const n of (news?.data ?? []).slice(0, 3)) {
-          pushEvidence(
-            {
-              source: 'CoinGecko Pro /news',
-              subject: coinId ?? 'crypto_market',
-              retrievedAt: news!.fetchedAt,
-              metric: `News (${n.source_name ?? 'Press'})`,
-              observedValue: `"${n.title}" (${n.posted_at})`,
-              sourceRef: n.url,
-            },
-            'NWS',
-          );
-        }
-        for (const it of (ins?.data ?? []).slice(0, 2)) {
-          pushEvidence(
-            {
-              source: 'CoinGecko Pro /insights',
-              subject: coinId ?? 'crypto_market',
-              retrievedAt: ins!.fetchedAt,
-              metric: 'CoinGecko Insight',
-              observedValue: `${it.title} — ${it.description}`,
-              sourceRef: '/insights',
-            },
-            'INS',
-          );
-        }
-        toolCalls.push({ tool: name, args: { coin_id: coinId ?? null }, evidenceAdded: items.length - before });
-        return {
-          availableEvidenceIds: items.slice(before).map((i) => ({ id: i.id, metric: i.metric, value: i.observedValue })),
-        };
-      }
-
-      if (name === 'inspect_solana_trending_pools') {
-        const dur = (['1h', '6h', '24h'].includes(String(rawArgs.duration)) ? rawArgs.duration : '24h') as '1h' | '6h' | '24h';
-        const tr = await coingeckoService.getTrendingPools(dur);
-        for (const p of tr.data.data.slice(0, 5)) {
-          pushEvidence(
-            {
-              source: 'CoinGecko Pro /onchain/networks/solana/trending_pools',
-              subject: p.attributes.name,
-              retrievedAt: tr.fetchedAt,
-              metric: `Trending Solana Pool (${dur})`,
-              observedValue: `${p.attributes.name}: 24h Vol $${(toNum(p.attributes.volume_usd?.h24) ?? 0).toFixed(0)} | Reserve $${(toNum(p.attributes.reserve_in_usd) ?? 0).toFixed(0)} | 24h Change ${p.attributes.price_change_percentage?.h24 ?? '0'}%`,
-              sourceRef: `/onchain/networks/solana/pools/${p.attributes.address}`,
-            },
-            'TRD',
-          );
-        }
-        toolCalls.push({ tool: name, args: { duration: dur }, evidenceAdded: items.length - before });
-        return {
-          availableEvidenceIds: items.slice(before).map((i) => ({ id: i.id, metric: i.metric, value: i.observedValue })),
-        };
-      }
-
-      if (name === 'inspect_rwa_markets') {
-        const assetType = ['stock', 'commodity', 'etf'].includes(String(rawArgs.asset_type))
-          ? (rawArgs.asset_type as 'stock' | 'commodity' | 'etf')
-          : undefined;
-        const rwa = await coingeckoService.getRwaMarkets({ assetType, perPage: 8 });
-        for (const r of rwa.data.slice(0, 5)) {
-          const md = r.tokenized_market_data;
-          pushEvidence(
-            {
-              source: 'CoinGecko Pro /rwas/markets',
-              subject: `${r.name} (${r.symbol.toUpperCase()})`,
-              retrievedAt: rwa.fetchedAt,
-              metric: `On-Chain Tokenized RWA (${r.asset_type})`,
-              observedValue: `${r.name}: Aggregated tokenized price $${md?.current_price?.toFixed(2) ?? 'N/A'} | Tokenized Mcap $${((md?.market_cap ?? 0) / 1e6).toFixed(2)}M | 24h Change ${md?.price_change_percentage_24h?.toFixed(2) ?? 'N/A'}%`,
-              context: 'Aggregated on-chain tokenized market price (not traditional exchange spot).',
-              sourceRef: `/rwas/${r.id}`,
-            },
-            'RWA',
-          );
-        }
-        toolCalls.push({ tool: name, args: { asset_type: assetType ?? 'all' }, evidenceAdded: items.length - before });
-        return {
-          availableEvidenceIds: items.slice(before).map((i) => ({ id: i.id, metric: i.metric, value: i.observedValue })),
-        };
-      }
-
-      return { error: `Unknown tool ${name}` };
-    } catch (err) {
-      return { error: (err as Error).message };
-    }
-  }
-
-  // Deterministic pre-routing when no LLM is configured OR to seed context
-  const runDeterministicToolsForQuestion = async () => {
-    const qLower = question.toLowerCase();
-    if (input.walletAddress) {
-      await executeTool('inspect_wallet_portfolio', { wallet_address: input.walletAddress });
-      // If asking about largest holding / decline / why moved / safety / withdrawals, inspect top holding too
-      if (/largest|declin|move|why|worry|risk|withdraw|liquidit|unusual|saf/i.test(qLower)) {
-        const walReport = await analyzeSolanaWallet(input.walletAddress, { workspaceId: input.workspaceId }).catch(() => null);
-        const topHolding = walReport?.holdings[0];
-        if (topHolding) {
-          await executeTool('inspect_holding_intelligence', { token_address: topHolding.lookupMint });
-        }
-      }
-    }
-    if (input.tokenAddress) {
-      await executeTool('inspect_holding_intelligence', { token_address: input.tokenAddress });
-    }
-    if (/rwa|stock|commodit|gold|etf/i.test(qLower)) {
-      await executeTool('inspect_rwa_markets', {});
-    }
-    if (/market|sentiment|fear|greed|news|macro/i.test(qLower) || items.length === 0) {
-      await executeTool('inspect_global_market_and_news', {});
-    }
-    if (/unusual|trending|activity/i.test(qLower) && !input.walletAddress) {
-      await executeTool('inspect_solana_trending_pools', { duration: '24h' });
-    }
+    const report = await analyzeSolanaWallet(addr, { workspaceId: input.workspaceId });
+    const ids = adopt(report.evidencePacket.items, 'WAL');
+    record('inspect_wallet_portfolio', { wallet_address: addr }, before);
+    return { report, ids };
   };
-
-  let mode: AgentResponsePayload['mode'] = 'deterministic_evidence_fallback';
-  let llmFallbackNote: string | null = null;
-  let finalMarkdown = '';
-  let finalStatements: CitedStatement[] = [];
-  let validationSummary: AgentResponsePayload['validation'] = {
-    valid: false,
-    usedEvidenceIds: [],
-    rejectedCitationIds: [],
-    rejectedUncitedCount: 0,
-    causalRewritesCount: 0,
+  const inspectToken = async (mint: string) => {
+    const before = items.length;
+    const detail = await getHoldingIntelligence(mint);
+    const ids = adopt(detail.evidencePacket.items, 'TOK');
+    record('inspect_holding_intelligence', { token_address: mint }, before);
+    return { detail, ids };
   };
-
-  if (config.llmConfigured) {
-    const systemPrompt = [
-      'You are Bagsight, an institutional Solana portfolio & liquidity research assistant.',
-      'STRICT OPERATING RULES:',
-      '1. Always call the provided data tools BEFORE answering. Never rely on prior knowledge for balances, prices, liquidity, safety, or news.',
-      `2. Context provided by UI: wallet_address=${input.walletAddress ?? 'none'}, token_address=${input.tokenAddress ?? 'none'}.`,
-      '3. Every factual sentence or bullet MUST include at least one exact bracketed citation ID from tool results, e.g. `[EV-WAL-1]` or `[EV-TOK-2]`.',
-      '4. Any sentence without a valid `[EV-...]` citation will be rejected by the citation validator.',
-      '5. Never claim causation unless established; use "coincided with", "may be associated with", or "available evidence suggests".',
-      '6. Never provide personalized investment advice or trade execution instructions.',
-      '7. If retrieved evidence is insufficient to answer part of the question, state explicitly: "Insufficient evidence in retrieved CoinGecko data to verify this."',
-    ].join('\n');
-
-    const messages: ChatMessage[] = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: question },
-    ];
-
-    try {
-      for (let step = 0; step < 4; step++) {
-        const reply = await callChatCompletion({ messages, tools: AGENT_TOOLS, temperature: 0.1 });
-        if (reply.tool_calls && reply.tool_calls.length > 0) {
-          messages.push({
-            ...reply,
-            role: 'assistant',
-            content: reply.content ?? '',
-            tool_calls: reply.tool_calls,
-          });
-          for (const tc of reply.tool_calls) {
-            let parsedArgs: Record<string, unknown> = {};
-            try {
-              parsedArgs = JSON.parse(tc.function.arguments || '{}') as Record<string, unknown>;
-            } catch {
-              parsedArgs = {};
-            }
-            const result = await executeTool(tc.function.name, parsedArgs);
-            messages.push({
-              role: 'tool',
-              tool_call_id: tc.id,
-              content: JSON.stringify(result),
-            });
-          }
-          continue;
-        }
-
-        // If the LLM skipped tool calls altogether, run deterministic tools and ask it once more to narrate strictly over the packet
-        if (items.length === 0) {
-          await runDeterministicToolsForQuestion();
-          messages.push({
-            role: 'user',
-            content: `Retrieved EvidencePacket:\n${JSON.stringify(items, null, 2)}\n\nAnswer the question strictly citing [EV-...] IDs from above.`,
-          });
-          const grounded = await callChatCompletion({ messages, temperature: 0.1 });
-          reply.content = grounded.content;
-        }
-
-        const packet: EvidencePacket = {
-          packetId: `pkt-ag-${crypto.randomUUID().slice(0, 8)}`,
-          subjectType: 'agent',
-          subjectId: input.walletAddress ?? input.tokenAddress ?? 'market',
-          generatedAt: new Date().toISOString(),
-          items,
-        };
-
-        const check = validateCitedProse(reply.content ?? '', packet);
-        if (check.acceptedStatements.length > 0) {
-          mode = 'llm_evidence_locked';
-          finalMarkdown = check.cleanedText;
-          finalStatements = check.acceptedStatements;
-          validationSummary = {
-            valid: check.valid,
-            usedEvidenceIds: check.usedEvidenceIds,
-            rejectedCitationIds: check.rejectedCitationIds,
-            rejectedUncitedCount: check.rejectedUncitedStatements.length,
-            causalRewritesCount: check.causalRewritesCount,
-          };
-        }
-        break;
-      }
-    } catch (err) {
-      // Surface redacted provider error reason (e.g. HTTP 404 when model ID is mistyped) while falling back cleanly
-      llmFallbackNote = (err as Error)?.message ?? 'LLM request failed';
-    }
-  }
-
-  // Deterministic cited fallback if LLM is unconfigured or returned zero valid cited claims
-  if (finalStatements.length === 0) {
-    if (items.length === 0) {
-      await runDeterministicToolsForQuestion();
-    }
-    const packet: EvidencePacket = {
-      packetId: `pkt-ag-${crypto.randomUUID().slice(0, 8)}`,
-      subjectType: 'agent',
-      subjectId: input.walletAddress ?? input.tokenAddress ?? 'market',
-      generatedAt: new Date().toISOString(),
-      items,
-    };
-
-    if (items.length === 0) {
-      finalMarkdown =
-        'Insufficient evidence in retrieved CoinGecko data to answer this query. Paste or select a valid Solana wallet address or token mint to inspect wallet-specific intelligence.';
-    } else {
-      const synthesized = items.slice(0, 7).map((ev) => ({
-        text: `**${ev.metric}** (${ev.subject}): ${ev.observedValue}${ev.context ? ` — ${ev.context}` : ''} [${ev.id}].`,
-        evidenceIds: [ev.id],
-      }));
-      const check = validateCitedProse(synthesized.map((s) => s.text).join('\n\n'), packet);
-      finalStatements = check.acceptedStatements;
-      finalMarkdown = check.cleanedText;
-      validationSummary = {
-        valid: check.valid,
-        usedEvidenceIds: check.usedEvidenceIds,
-        rejectedCitationIds: check.rejectedCitationIds,
-        rejectedUncitedCount: check.rejectedUncitedStatements.length,
-        causalRewritesCount: check.causalRewritesCount,
+  const inspectMarket = async () => {
+    const before = items.length;
+    const [glob, news] = await Promise.all([
+      coingeckoService.getGlobalMarket().catch(() => null),
+      coingeckoService.getNews({ perPage: 5 }).catch(() => null),
+    ]);
+    let macroId: string | undefined;
+    let macro: { mcapT: number; mcapChg: number; volB: number; fg: number | null; fgLabel: string | null } | null = null;
+    if (glob) {
+      const g = glob.data.data;
+      macro = {
+        mcapT: (g.total_market_cap.usd ?? 0) / 1e12,
+        mcapChg: g.market_cap_change_percentage_24h_usd,
+        volB: (g.total_volume.usd ?? 0) / 1e9,
+        fg: g.fear_and_greed_index?.value ?? null,
+        fgLabel: g.fear_and_greed_index?.sentiment ?? null,
       };
+      macroId = push(
+        {
+          source: 'CoinGecko Pro /global',
+          subject: 'global_market',
+          retrievedAt: glob.fetchedAt,
+          metric: 'Global Crypto Market Cap, Volume & Fear/Greed',
+          observedValue: `Total market cap $${macro.mcapT.toFixed(2)}T (${macro.mcapChg.toFixed(2)}% 24h) | 24h volume $${macro.volB.toFixed(2)}B | Fear & Greed ${macro.fg ?? 'N/A'}/100 (${macro.fgLabel ?? 'N/A'})`,
+          rawValue: macro.fg,
+          sourceRef: '/global',
+        },
+        'MAC',
+      );
     }
+    const headlines: Array<{ id: string; title: string; source: string; postedAt: string }> = [];
+    for (const n of (news?.data ?? []).slice(0, 3)) {
+      const id = push(
+        {
+          source: 'CoinGecko Pro /news',
+          subject: 'crypto_market',
+          retrievedAt: news!.fetchedAt,
+          metric: `News (${n.source_name ?? 'Press'})`,
+          observedValue: `"${n.title}" (${n.posted_at})`,
+          sourceRef: n.url,
+        },
+        'NWS',
+      );
+      headlines.push({ id, title: n.title, source: n.source_name ?? 'news', postedAt: n.posted_at });
+    }
+    record('inspect_global_market_and_news', {}, before);
+    return { macro, macroId, headlines };
+  };
+  const inspectRwa = async () => {
+    const before = items.length;
+    const rwa = await coingeckoService.getRwaMarkets({ perPage: 8 });
+    const rows = rwa.data.slice(0, 5).map((r) => {
+      const md = r.tokenized_market_data;
+      const id = push(
+        {
+          source: 'CoinGecko Pro /rwas/markets',
+          subject: `${r.name} (${(r.symbol ?? '').toUpperCase()})`,
+          retrievedAt: rwa.fetchedAt,
+          metric: `On-Chain Tokenized RWA (${r.asset_type})`,
+          observedValue: `${r.name}: tokenized price $${md?.current_price?.toFixed(2) ?? 'N/A'} | tokenized market cap $${((md?.market_cap ?? 0) / 1e6).toFixed(2)}M | 24h change ${md?.price_change_percentage_24h?.toFixed(2) ?? 'N/A'}%`,
+          context: 'Aggregated on-chain tokenized market price, not a traditional exchange spot price.',
+          sourceRef: `/rwas/${r.id}`,
+        },
+        'RWA',
+      );
+      return { id, name: r.name, type: r.asset_type, mcap: md?.market_cap ?? null, chg: md?.price_change_percentage_24h ?? null };
+    });
+    record('inspect_rwa_markets', {}, before);
+    return rows;
+  };
+  const inspectTrending = async () => {
+    const before = items.length;
+    const tr = await coingeckoService.getTrendingPools('24h');
+    const rows = tr.data.data.slice(0, 5).map((p) => {
+      const vol = toNum(p.attributes.volume_usd?.h24);
+      const reserve = toNum(p.attributes.reserve_in_usd);
+      const chg = toNum(p.attributes.price_change_percentage?.h24);
+      const id = push(
+        {
+          source: 'CoinGecko Pro /onchain/networks/solana/trending_pools',
+          subject: p.attributes.name,
+          retrievedAt: tr.fetchedAt,
+          metric: 'Trending Solana Pool (24h)',
+          observedValue: `${p.attributes.name}: 24h volume $${(vol ?? 0).toFixed(0)} | reserve $${(reserve ?? 0).toFixed(0)} | 24h change ${chg ?? 0}%`,
+          sourceRef: `/onchain/networks/solana/pools/${p.attributes.address}`,
+        },
+        'TRD',
+      );
+      return { id, name: p.attributes.name, vol, reserve, chg };
+    });
+    record('inspect_solana_trending_pools', { duration: '24h' }, before);
+    return rows;
+  };
+
+  // ---- shared wallet sentences
+  const holdingId = (ids: Map<string, string>, report: WalletIntelligenceReport, address: string) => {
+    const idx = report.holdings.slice(0, 12).findIndex((h) => h.address === address);
+    return idx >= 0 ? ids.get(`EV-HOLD-${idx + 1}`) : undefined;
+  };
+  const inEvidence = (report: WalletIntelligenceReport) => report.holdings.slice(0, 12).filter((h) => (h.paperValueUsd ?? 0) > 0);
+  const hasPools = (h: WalletIntelligenceReport['holdings'][number]) =>
+    h.liquidation.methodology !== 'insufficient_liquidity_data' && h.liquidation.estimatedExitValueUsd !== null;
+  /** Has enough real liquidity that its price moves mean something (>= $1,000 a seller could get out). */
+  const actuallyTrades = (h: WalletIntelligenceReport['holdings'][number]) =>
+    hasPools(h) && h.priceUsd !== null && (h.liquidation.executableLiquidityUsd ?? 0) >= 1000;
+
+  const gapSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const s = r.summary;
+    const sellablePct = s.totalPaperValueUsd > 0 ? (s.estimatedExitValueUsd / s.totalPaperValueUsd) * 100 : 0;
+    return (
+      `On paper this wallet holds ${usd(s.totalPaperValueUsd)} across ${s.totalHoldingsCount} tokens ${cite(ids.get('EV-WAL-1'))}, ` +
+      `but only about ${usd(s.estimatedExitValueUsd)} (${pct(sellablePct)}) could realistically be sold at current Solana pool depth ${cite(ids.get('EV-WAL-2'))}.`
+    );
+  };
+  const unverifiedSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const s = r.summary;
+    if (s.unverifiedHoldingsCount <= 0) return null;
+    return `${s.unverifiedHoldingsCount} holdings worth ${usd(s.unverifiedPaperValueUsd)} have no measurable pool liquidity, so they count as $0 at exit ${cite(ids.get('EV-WAL-2'))}.`;
+  };
+  const illiquidSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const dead = inEvidence(r).filter((h) => !hasPools(h)).slice(0, 3);
+    if (dead.length === 0) return null;
+    const names = dead.map((h) => `${h.symbol} (${usd(h.paperValueUsd)}, ${pct(h.portfolioWeightPct)} of the wallet)`);
+    return `The largest of these are ${listJoin(names)} ${cite(...dead.map((h) => holdingId(ids, r, h.address)))}.`;
+  };
+  const impostorSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const imp = inEvidence(r).filter((h) => h.impostor);
+    if (imp.length === 0) return null;
+    const names = listJoin(imp.slice(0, 3).map((h) => h.symbol));
+    return `${names} ${imp.length === 1 ? 'looks' : 'look'} like ${imp.length === 1 ? 'a copycat' : 'copycats'}: not listed on CoinGecko, while a different Solana mint with the same symbol is listed or far more liquid ${cite(...imp.slice(0, 3).map((h) => holdingId(ids, r, h.address)))}.`;
+  };
+  const concentrationSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const top = inEvidence(r).slice(0, 3);
+    const share = top.reduce((a, h) => a + h.portfolioWeightPct, 0);
+    if (top.length < 2 || share < 50) return null;
+    return `The top ${top.length} holdings make up ${pct(share)} of paper value, so a few tokens decide most of the outcome ${cite(...top.map((h) => holdingId(ids, r, h.address)))}.`;
+  };
+  const archetypeSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const a = r.archetype;
+    if (a.archetype === 'insufficient_history') return null;
+    const extra = a.archetype === 'high_frequency_bot' ? ', so its PnL reflects an automated trading strategy rather than a person\'s portfolio' : '';
+    return `Its trading pattern matches the ${a.title} profile${extra} ${cite(ids.get('EV-WAL-ARCH'))}.`;
+  };
+  const pnlSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const u = r.summary.unrealizedPnlUsd;
+    if (!ids.get('EV-WAL-PNL') || u === null || u > -1) return null;
+    return `CoinGecko reports unrealized PnL of ${usd(u)} on the wallet's open positions ${cite(ids.get('EV-WAL-PNL'))}.`;
+  };
+  const riskiestSentence = (r: WalletIntelligenceReport, ids: Map<string, string>) => {
+    const candidates = inEvidence(r).filter((h) => (h.paperValueUsd ?? 0) >= 10);
+    const unsellable = candidates.filter((h) => !hasPools(h));
+    if (unsellable.length > 0) {
+      const h = unsellable[0]!;
+      return `${h.symbol} carries the most liquidity risk: ${usd(h.paperValueUsd)} on paper (${pct(h.portfolioWeightPct)} of the wallet) with no pool depth CoinGecko can measure, so there is no realistic exit price ${cite(holdingId(ids, r, h.address))}.`;
+    }
+    const worst = [...candidates].sort((a, b) => (b.liquidation.liquidationGapPct ?? 0) - (a.liquidation.liquidationGapPct ?? 0))[0];
+    if (!worst) return null;
+    return `${worst.symbol} carries the most liquidity risk: selling its ${usd(worst.paperValueUsd)} position would return about ${usd(worst.liquidation.estimatedExitValueUsd)}, a ${pct(worst.liquidation.liquidationGapPct)} haircut from price impact and fees ${cite(holdingId(ids, r, worst.address))}.`;
+  };
+
+  // ---- token sentences (reuse the token report's own cited "why it moved" text)
+  const tokenWhySentences = (detail: HoldingIntelligenceReport, ids: Map<string, string>): string[] =>
+    detail.whyItMoved.statements.map((st) =>
+      st.text.replace(/\[(EV-[A-Z0-9_-]+)\]/g, (full, id: string) => (ids.has(id) ? `[${ids.get(id)}]` : full)),
+    );
+
+  // ---- compose the answer for the intent
+  const lines: string[] = [];
+  try {
+    if (intent === 'market' || intent === 'rwa') {
+      const wantRwa = intent === 'rwa' || /rwa|tokeni[sz]ed|stock|etf|commodit/i.test(question);
+      if (intent === 'market' || /market|sentiment|fear|greed|news/i.test(question)) {
+        const m = await inspectMarket();
+        if (m.macro && m.macroId) {
+          lines.push(
+            `The total crypto market is worth $${m.macro.mcapT.toFixed(2)}T, ${m.macro.mcapChg >= 0 ? 'up' : 'down'} ${Math.abs(m.macro.mcapChg).toFixed(2)}% over 24 hours, on $${m.macro.volB.toFixed(2)}B of trading volume ${cite(m.macroId)}.`,
+          );
+          if (m.macro.fg !== null) {
+            lines.push(`The Crypto Fear & Greed index reads ${m.macro.fg}/100 (${(m.macro.fgLabel ?? '').replace('_', ' ')}) ${cite(m.macroId)}.`);
+          }
+        }
+        if (m.headlines.length > 0) {
+          lines.push(
+            `Latest CoinGecko headlines: ${m.headlines.map((h) => `"${h.title}" (${h.source})`).join('; ')} ${cite(...m.headlines.map((h) => h.id))}.`,
+          );
+        }
+      }
+      if (wantRwa) {
+        const rows = await inspectRwa();
+        if (rows.length > 0) {
+          const desc = rows
+            .slice(0, 3)
+            .map((r) => `${r.name} (${r.type}, ${usd(r.mcap)} tokenized${r.chg !== null ? `, ${signedPct(r.chg)} in 24h` : ''})`);
+          lines.push(`The largest tokenized real-world assets right now are ${listJoin(desc)} ${cite(...rows.slice(0, 3).map((r) => r.id))}.`);
+          lines.push(`These are aggregated on-chain tokenized prices, not traditional exchange spot prices ${cite(rows[0]!.id)}.`);
+        }
+      }
+    } else if (input.walletAddress) {
+      const { report, ids } = await inspectWallet(input.walletAddress);
+
+      // A question can ask for two things ("what should worry me and which holding is riskiest?").
+      const alsoRiskiest = RISKIEST_RE.test(question.toLowerCase());
+      const alsoRisks = /worry|concern|red flag|danger/i.test(question);
+
+      if (intent === 'wallet_risks' || (intent === 'riskiest_holding' && alsoRisks)) {
+        lines.push(gapSentence(report, ids));
+        if (alsoRiskiest) {
+          const r = riskiestSentence(report, ids);
+          if (r) lines.push(r);
+        }
+        const skipIlliquid = alsoRiskiest; // the riskiest-holding sentence already names the biggest illiquid one
+        for (const s of [unverifiedSentence(report, ids), skipIlliquid ? null : illiquidSentence(report, ids), impostorSentence(report, ids), concentrationSentence(report, ids), pnlSentence(report, ids), archetypeSentence(report, ids)]) {
+          if (s) lines.push(s);
+        }
+      } else if (intent === 'riskiest_holding') {
+        const s = riskiestSentence(report, ids);
+        if (s) lines.push(s);
+        const imp = impostorSentence(report, ids);
+        if (imp) lines.push(imp);
+        lines.push(gapSentence(report, ids));
+      } else if (intent === 'paper_vs_exit') {
+        lines.push(gapSentence(report, ids));
+        lines.push(
+          `Paper value is price times quantity. Exit value prices each sale against the SOL or stablecoin actually sitting in that token's Solana pools, after price impact and swap fees ${cite(ids.get('EV-WAL-2'))}.`,
+        );
+        for (const s of [unverifiedSentence(report, ids), illiquidSentence(report, ids)]) if (s) lines.push(s);
+      } else if (intent === 'unusual_activity') {
+        const movers = inEvidence(report)
+          .filter((h) => h.priceChange24hPct !== null && Math.abs(h.priceChange24hPct) >= 10)
+          .sort((a, b) => Math.abs(b.priceChange24hPct!) - Math.abs(a.priceChange24hPct!))
+          .slice(0, 4);
+        if (movers.length > 0) {
+          lines.push(
+            `The biggest 24-hour moves among the wallet's larger holdings are ${listJoin(movers.map((h) => `${h.symbol} (${signedPct(h.priceChange24hPct!)})`))} ${cite(...movers.map((h) => holdingId(ids, report, h.address)))}.`,
+          );
+          const target = movers.find(actuallyTrades);
+          if (target) {
+            const { detail, ids: tIds } = await inspectToken(target.lookupMint);
+            const flow = tokenWhySentences(detail, tIds).find((t) => /buy|sell|volume|flow/i.test(t));
+            if (flow) lines.push(`For ${target.symbol}: ${flow}`);
+          }
+        } else {
+          lines.push(`None of the wallet's twelve largest holdings moved more than 10% in the last 24 hours ${cite(ids.get('EV-HOLD-1'))}.`);
+        }
+      } else if (intent === 'why_moved') {
+        const pool = inEvidence(report);
+        const largest = pool[0];
+        const target = input.tokenAddress
+          ? pool.find((h) => h.lookupMint === input.tokenAddress) ?? null
+          : pool.find((h) => actuallyTrades(h) && !h.impostor) ?? null;
+        if (!input.tokenAddress && largest && target && largest.address !== target.address) {
+          lines.push(
+            `The largest holding, ${largest.symbol}, has ${hasPools(largest) ? 'almost no' : 'no'} pool liquidity CoinGecko can measure, so there is no real trading flow to explain its move ${cite(holdingId(ids, report, largest.address))}. Looking at ${target.symbol}, the largest holding with real liquidity:`,
+          );
+        }
+        const mint = input.tokenAddress ?? target?.lookupMint;
+        if (mint) {
+          const { detail, ids: tIds } = await inspectToken(mint);
+          lines.push(...tokenWhySentences(detail, tIds));
+        }
+      }
+    } else if (input.tokenAddress) {
+      const { detail, ids } = await inspectToken(input.tokenAddress);
+      lines.push(...tokenWhySentences(detail, ids));
+    } else if (intent === 'unusual_activity') {
+      const rows = await inspectTrending();
+      if (rows.length > 0) {
+        lines.push(
+          `The most active Solana pools in the last 24 hours are ${listJoin(rows.slice(0, 3).map((r) => `${r.name} (${usd(r.vol)} volume${r.chg !== null ? `, ${signedPct(r.chg)}` : ''})`))} ${cite(...rows.slice(0, 3).map((r) => r.id))}.`,
+        );
+      }
+    }
+  } catch (err) {
+    lines.push(`Insufficient data: a CoinGecko request needed for this answer failed (${(err as Error).message}).`);
+  }
+
+  // Wallet-specific question with no wallet selected.
+  if (lines.length === 0 && !input.walletAddress && !input.tokenAddress && intent !== 'market' && intent !== 'rwa') {
+    lines.push('Insufficient data: paste a Solana wallet address or open a token first, then ask again.');
+  }
+  if (lines.length === 0) {
+    lines.push('Insufficient evidence in retrieved CoinGecko data to answer this question.');
   }
 
   const evidencePacket: EvidencePacket = {
@@ -538,20 +478,24 @@ export async function runIntelligenceAgent(input: AgentQueryInput): Promise<Agen
     items,
   };
 
+  const check = validateCitedProse(lines.join('\n'), evidencePacket);
+
   return {
-    mode,
-    llmConfigured: config.llmConfigured,
+    mode: 'rule_based_evidence',
+    intent,
     question,
-    answerMarkdown: finalMarkdown,
-    statements: finalStatements,
+    answerMarkdown: check.cleanedText,
+    statements: check.acceptedStatements,
     toolCalls,
-    validation: validationSummary,
+    validation: {
+      valid: check.valid,
+      usedEvidenceIds: check.usedEvidenceIds,
+      rejectedCitationIds: check.rejectedCitationIds,
+      rejectedUncitedCount: check.rejectedUncitedStatements.length,
+      causalRewritesCount: check.causalRewritesCount,
+    },
     evidencePacket,
     generatedAt: evidencePacket.generatedAt,
-    disclosure: config.llmConfigured
-      ? llmFallbackNote
-        ? `AI narration unavailable right now (${llmFallbackNote}). Showing the deterministic, citation-verified CoinGecko tool findings instead.`
-        : `Narrated by ${getLastLlmModelUsed() ?? config.LLM_MODEL}. Every factual statement is validated against retrieved CoinGecko evidence IDs. Informational analysis only — not financial advice.`
-      : 'LLM provider credentials (LLM_PROVIDER / LLM_API_KEY / LLM_MODEL) are not configured on the server; displaying deterministic, citation-verified CoinGecko tool findings instead.',
+    disclosure: DISCLOSURE,
   };
 }

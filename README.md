@@ -1,11 +1,11 @@
 # Bagsight
-### Solana Portfolio Intelligence & Liquidity-Adjusted AI Analytics Platform
+### Solana Portfolio Intelligence & Liquidity-Adjusted Analytics
 
 > *"Know what your portfolio is worth, what you can actually exit with, and why the market is moving."*
 
 Built for the **CoinGecko API × Superteam Long Tail Hackathon** (Consumer Apps Track).
 
-Paste any Solana wallet address and Bagsight tells you two numbers: what the portfolio is worth on paper, and what you could realistically sell it for given the liquidity in Solana DEX pools right now. An AI agent explains what moved each holding, and every claim it makes links to the CoinGecko data behind it.
+Paste any Solana wallet address and Bagsight tells you two numbers: what the portfolio is worth on paper, and what you could realistically sell it for given the liquidity in Solana DEX pools right now. A research agent explains what moved each holding in plain English, and every sentence links to the CoinGecko data behind it. Everything is computed from live CoinGecko data with fixed rules; no AI model is involved.
 
 ## Try it
 
@@ -14,7 +14,7 @@ Live app: **https://bagsight-fsp6.onrender.com** (free hosting: if it has been i
 1. Paste a public Solana wallet address on the Overview page, or open this example wallet directly: [bagsight-fsp6.onrender.com/?wallet=FHpc…7wCT](https://bagsight-fsp6.onrender.com/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT)
 2. Read the headline ("Worth $X on paper. Realistically sellable for $Y.") and open Portfolio to see which holdings have no exit liquidity and which look like copycat tokens.
 3. Click any token to see why it moved, then click an `EV-…` receipt to see the exact CoinGecko data behind the sentence.
-4. Ask the AI Agent "What should worry me in this wallet?"
+4. Open the Research Agent and ask "What should worry me in this wallet?"
 
 No sign-up and no wallet connection. Bagsight only reads public data.
 
@@ -58,7 +58,7 @@ The app is read-only by design: it never asks for a wallet connection, a signatu
 
 ## 1. Architecture Overview
 
-Bagsight is a monorepo (`npm` workspaces) with strict separation between the browser client, secure API gateway, CoinGecko data layer, deterministic analytical engines, evidence-locked AI layer, and PostgreSQL persistence:
+Bagsight is a monorepo (`npm` workspaces) with strict separation between the browser client, secure API gateway, CoinGecko data layer, deterministic analytical engines, a rule-based research agent, and PostgreSQL persistence:
 
 ```text
 hackathon/
@@ -86,7 +86,7 @@ hackathon/
 │   │   │   ├── rwaIntelligence.ts   # Tokenized Stocks, Commodities, ETFs, Pre-IPO & Issuers
 │   │   │   ├── watchlistAlerts.ts   # Persistent watchlist & real-data alert evaluation
 │   │   │   ├── briefings.ts         # Morning & Evening market briefings with evidence citations
-│   │   │   └── ai/                  # Server-side LLM tool-calling agent & narrative helper
+│   │   │   └── ai/                  # Rule-based research agent (intent rules + cited answer templates)
 │   │   ├── workers/scheduler.ts     # Scheduled Morning/Evening brief & alert/cache cron jobs
 │   │   └── routes/api.ts            # Validated, rate-limited REST + SSE endpoints
 │   └── test/                        # Vitest unit, pipeline & EmbeddedPostgres persistence suites
@@ -107,12 +107,13 @@ hackathon/
    - Solves Karush–Kuhn–Tucker (KKT) optimal order splitting across discovered Solana DEX pools under hyperbolic constant-product / concentrated-reserve execution, accounting for pool swap fees, non-SOL/non-stablecoin second-hop haircuts, and stagnant 24h turnover.
    - Displays `"Insufficient liquidity data"` instead of inventing an exit price whenever on-chain pool depth is absent.
 
-2. **Evidence-Locked AI Research Agent & Citation Validator (`server/src/services/evidence.ts`, `server/src/services/ai/agent.ts`)**
+2. **Rule-Based Research Agent & Citation Validator (`server/src/services/evidence.ts`, `server/src/services/ai/agent.ts`)**
+   - No language model: keyword rules classify the question (wallet risks, riskiest holding, why it moved, unusual activity, paper vs exit, market, RWA), and answers are written from sentence templates filled with live data.
    - Operates strictly through 5 read-only server tools (`inspect_wallet_portfolio`, `inspect_holding_intelligence`, `inspect_global_market_and_news`, `inspect_solana_trending_pools`, `inspect_rwa_markets`).
    - Every factual sentence must carry bracketed `[EV-...]` IDs verified against the request's `EvidencePacket`. Invalid IDs are stripped, uncited claims are dropped, and causal overreach (`"caused by"`, `"proves that"`) is rewritten to correlation-safe phrasing (`"coincided with"`, `"available evidence suggests"`).
 
 3. **Deterministic Rule-Based Wallet Archetypes (`server/src/services/archetype.ts`)**
-   - Zero LLM involvement: evaluates matched round-trip holding durations, launchpad DEX share, swap cadence, token win rate, profit factor, and single-asset concentration to classify wallets (`Sniper`, `Active Trader`, `Rotator`, `High-Concentration Holder`, `Long-Term Holder`, `Balanced On-Chain Participant`, or `Insufficient History to Classify Wallet`).
+   - No AI involved: evaluates matched round-trip holding durations, launchpad DEX share, swap cadence, token win rate, profit factor, and single-asset concentration to classify wallets (`Sniper`, `Active Trader`, `Rotator`, `High-Concentration Holder`, `Long-Term Holder`, `Balanced On-Chain Participant`, or `Insufficient History to Classify Wallet`).
 
 4. **Real-World Asset (RWA) Intelligence (`server/src/services/rwaIntelligence.ts`)**
    - Covers Tokenized Stocks, Tokenized Commodities, Tokenized ETFs, Tokenized Pre-IPO Equity proxies, and RWA Issuers with clear disclosure that CoinGecko RWA prices represent aggregated on-chain tokenized markets rather than traditional exchange spot quotes.
@@ -134,11 +135,6 @@ Copy-Item .env.example server\.env
 | `COINGECKO_WS_ENABLED` | No | `true` to enable server-side `wss://stream.coingecko.com/v1` (`G1`) streaming; `false` (default) uses cached REST polling. |
 | `DATABASE_URL` | **For Persistence** | PostgreSQL connection URL used by Prisma for watchlists, custom wallet names, alert rules/notifications, and stored briefings. |
 | `SESSION_SECRET` | **In Prod** | Random string (`>= 32` chars) used to HMAC-sign the `HttpOnly` workspace cookie (`lt_ws`). |
-| `LLM_PROVIDER` | Optional | `openai` \| `gemini` \| `openrouter` \| `groq` \| `custom`. When omitted, the AI Agent runs in transparent deterministic tool mode. |
-| `LLM_API_KEY` | Optional | Server-side API key for the selected LLM provider. |
-| `LLM_MODEL` | Optional | Model identifier (e.g. `gemini-2.5-flash` or `gpt-4o-mini`). |
-| `LLM_FALLBACK_MODEL` | Optional | Second model on the same provider, used automatically when `LLM_MODEL` returns 429/5xx ("high demand"); the primary is then skipped for 5 minutes. |
-| `LLM_BACKUP_PROVIDER` / `LLM_BACKUP_API_KEY` / `LLM_BACKUP_MODEL` | Optional | Backup on a different provider, used when every model on `LLM_PROVIDER` is overloaded. Pick a tool-calling model. Server-side only. |
 | `SOLANA_CLUSTER` | No | `devnet` (default) \| `testnet` \| `mainnet-beta` \| `localnet`. Governs our own Solana RPC usage; CoinGecko's onchain index is mainnet regardless. |
 | `SOLANA_RPC_URL` | No | Server-side RPC override; defaults to the public endpoint for `SOLANA_CLUSTER`. |
 | `CORS_ORIGINS` | No | Comma-separated allowed browser origins (default `http://localhost:5173,http://127.0.0.1:5173`). |
@@ -217,11 +213,11 @@ npm run audit:secrets
 - **`bagsight`** web service: builds both workspaces, syncs the Prisma schema on start, and serves the API **and** the built web app from one origin (`/api/*` = API, everything else = the app). One origin keeps the HttpOnly workspace cookie working; the server always accepts its own origin, so `CORS_ORIGINS` is not needed.
 - **`bagsight-db`** Postgres, wired in as `DATABASE_URL`. `SESSION_SECRET` is generated by Render.
 
-Render asks for the two secrets when the Blueprint is created: `COINGECKO_API_KEY` and `LLM_API_KEY`. Enter them in the Render dashboard only. Free web services sleep when idle (first request after that is slow) and scheduled briefs only run while awake; check Render's current limits for free Postgres.
+Render asks for one secret when the Blueprint is created: `COINGECKO_API_KEY`. Enter them in the Render dashboard only. Free web services sleep when idle (first request after that is slow) and scheduled briefs only run while awake; check Render's current limits for free Postgres.
 
 ### Other hosts
 
-- Any persistent Node.js `>= 20.10` host works: `npm ci --include=dev && npm run build`, then `npm run db:push --workspace server -- --skip-generate && npm run start --workspace server` with `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=true` (behind a proxy), `SESSION_SECRET`, `COINGECKO_API_KEY`, `DATABASE_URL` and optional `LLM_*`.
+- Any persistent Node.js `>= 20.10` host works: `npm ci --include=dev && npm run build`, then `npm run db:push --workspace server -- --skip-generate && npm run start --workspace server` with `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=true` (behind a proxy), `SESSION_SECRET`, `COINGECKO_API_KEY` and `DATABASE_URL`.
 - To host the frontend separately instead, deploy `web/dist`, route `/api/*` to the backend, and add the frontend origin to `CORS_ORIGINS`. The workspace cookie is `SameSite=Lax`, so the two must share a site.
 
 ---

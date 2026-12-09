@@ -120,7 +120,7 @@ export function AgentPage() {
       setActivePacket(res.evidencePacket);
       setQuestion('');
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'AI Agent query failed.');
+      setError(err instanceof ApiClientError ? err.message : 'Research agent query failed.');
     } finally {
       setLoading(false);
     }
@@ -133,15 +133,15 @@ export function AgentPage() {
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-[#EEF2F6]">Evidence-Locked AI Research Agent</h1>
+          <h1 className="text-lg font-semibold text-[#EEF2F6]">Research Agent</h1>
           <p className="text-xs text-[#7A8799] mt-0.5">
-            Answers strictly via verified CoinGecko backend tools. Every factual claim requires a valid{' '}
-            <code className="text-emerald-300">[EV-…]</code> receipt; uncited or invalid claims are rejected.
+            Answers in plain English from live CoinGecko data, using fixed rules. Every sentence links to its{' '}
+            <code className="text-emerald-300">[EV-…]</code> receipt, and a sentence without one is never shown.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
           <span className="px-2.5 py-1 rounded bg-[#10151D] border border-[#1E2734] text-[#9BA7B8]">
-            LLM: {status?.llm.configured ? `${status.llm.provider} (${status.llm.model})` : 'Deterministic Tool Mode'}
+            Rule-based · CoinGecko data only
           </span>
           {displayedWallet && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
@@ -174,19 +174,10 @@ export function AgentPage() {
       {status && !status.coingecko.configured && (
         <SetupNotice
           title="CoinGecko Analyst API Key Required"
-          description="The AI Agent is forbidden from using unverified pretraining memory for prices or balances. Set COINGECKO_API_KEY in server/.env so its data tools can retrieve real evidence."
+          description="The research agent answers only from live CoinGecko data. Set COINGECKO_API_KEY in server/.env so its data tools can retrieve real evidence."
           envVars={['COINGECKO_API_KEY']}
           onRetry={() => void refreshStatus()}
         />
-      )}
-
-      {status && status.coingecko.configured && !status.llm.configured && (
-        <div className="bg-[#0E1319] border border-[#222D3C] rounded-md px-4 py-2.5 text-xs text-[#94A0B2]">
-          <strong className="text-[#DCE3EC]">LLM Note:</strong> Server variables{' '}
-          <code className="text-emerald-300 font-mono">LLM_PROVIDER</code>,{' '}
-          <code className="text-emerald-300 font-mono">LLM_API_KEY</code>, and{' '}
-          <code className="text-emerald-300 font-mono">LLM_MODEL</code> are not currently set. Queries execute the exact backend CoinGecko tools and return deterministic, citation-validated evidence readouts.
-        </div>
       )}
 
       {error && <ErrorBanner message={error} />}
@@ -327,7 +318,7 @@ export function AgentPage() {
         >
           {!activePacket ? (
             <div className="py-12 text-center text-xs text-[#6E7B8F]">
-              Every tool execution appends timestamped CoinGecko observations here so you can audit every number cited by the AI Agent.
+              Every tool execution appends timestamped CoinGecko observations here so you can audit every number the research agent cites.
             </div>
           ) : (
             <div className="space-y-2 max-h-[640px] overflow-y-auto pr-1">

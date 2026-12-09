@@ -39,7 +39,7 @@ export interface GeneratedBriefingView {
   fearGreedClassification: string | null;
   sections: BriefingSection[];
   evidencePacket: EvidencePacket;
-  generatedBy: 'deterministic_evidence' | 'llm_verified';
+  generatedBy: 'deterministic_evidence';
   generatedAt: string;
 }
 
@@ -410,7 +410,7 @@ export async function listStoredBriefings(workspaceId?: string): Promise<{
         fearGreedClassification: r.fearGreedClassification,
         sections: r.sections as unknown as BriefingSection[],
         evidencePacket: r.evidencePacket as unknown as EvidencePacket,
-        generatedBy: r.generatedBy as 'deterministic_evidence' | 'llm_verified',
+        generatedBy: 'deterministic_evidence',
         generatedAt: r.generatedAt.toISOString(),
       })),
     };

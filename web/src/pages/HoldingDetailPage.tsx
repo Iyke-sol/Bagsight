@@ -223,7 +223,7 @@ export function HoldingDetailPage() {
             to={`/agent?token=${encodeURIComponent(token.address)}`}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-[#04130D]"
           >
-            <Bot className="w-3.5 h-3.5" /> Ask AI About {token.symbol}
+            <Bot className="w-3.5 h-3.5" /> Ask about {token.symbol}
           </Link>
         </div>
       </div>
@@ -595,7 +595,7 @@ export function HoldingDetailPage() {
           {narratives.news.length === 0 && narratives.insights.length === 0 ? (
             <EmptyState
               title="No Coin-Specific News Indexed"
-              description="No CoinGecko news articles or AI Coin Insights are tagged to this token's CoinGecko ID."
+              description="No CoinGecko news articles or Coin Insights are tagged to this token's CoinGecko ID."
             />
           ) : (
             <div className="space-y-3 text-xs">

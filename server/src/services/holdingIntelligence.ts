@@ -9,8 +9,6 @@ import {
   type EvidenceItem,
   type EvidencePacket,
 } from './evidence.js';
-import { narrateTokenMoveWithLlm } from './ai/llmNarrator.js';
-import { config } from '../config/env.js';
 
 /**
  * Bagsight — Holding Intelligence & Cited "Why Did This Token Move?" Engine
@@ -151,7 +149,7 @@ export interface HoldingIntelligenceReport {
     }>;
   };
   whyItMoved: {
-    generatedBy: 'llm_verified' | 'deterministic_evidence';
+    generatedBy: 'deterministic_evidence';
     headline: string;
     statements: CitedStatement[];
     validationSummary: {
@@ -182,20 +180,16 @@ export async function getHoldingIntelligence(tokenAddress: string): Promise<Hold
 }
 
 /**
- * Fire-and-forget: pre-fetches the CoinGecko data behind a wallet's largest holdings so the
- * first click is fast. It does NOT call the LLM and does not fill the report cache: narration
- * runs only when someone actually opens the token, so loading a wallet never spends LLM quota.
+ * Fire-and-forget: pre-builds reports for a wallet's largest holdings so the first click is
+ * fast. Everything is CoinGecko data and fixed rules, so warming fills the report cache directly.
  * Runs in parallel, capped, errors ignored.
  */
 export function warmHoldingIntelligence(tokenAddresses: string[], max = 3): void {
   const targets = [...new Set(tokenAddresses)].slice(0, max);
-  void Promise.allSettled(targets.map((address) => buildHoldingIntelligence(address, { narrate: false })));
+  void Promise.allSettled(targets.map((address) => getHoldingIntelligence(address)));
 }
 
-async function buildHoldingIntelligence(
-  tokenAddress: string,
-  opts: { narrate?: boolean } = {},
-): Promise<HoldingIntelligenceReport> {
+async function buildHoldingIntelligence(tokenAddress: string): Promise<HoldingIntelligenceReport> {
   // 1. Core token + info + pools + OHLCV + holders in parallel
   const [tokenDataRes, tokenInfoSettled, topPoolsSettled, ohlcvSettled, holdersSettled, holdersChartSettled, tradersSettled, globalSettled] =
     await Promise.all([
@@ -453,19 +447,30 @@ async function buildHoldingIntelligence(
     const dir = h24Pct > 0.5 ? 'advanced' : h24Pct < -0.5 ? 'declined' : 'traded largely flat';
     deterministicStatements.push({
       category: 'price_action',
-      text: `${tAttrs.symbol} ${dir} ${fmtPct(h24Pct)} over the past 24 hours (1h: ${fmtPct(h1Pct)}, 6h: ${fmtPct(h6Pct)}) at a current on-chain price of $${priceUsd !== null ? formatPrice(priceUsd) : 'N/A'} [EV-PRICE-1].`,
+      text: `${tAttrs.symbol} ${dir} ${fmtPct(h24Pct)} over the past 24 hours (1h: ${fmtPct(h1Pct)}, 6h: ${fmtPct(h6Pct)})${priceUsd !== null ? ` at a current on-chain price of $${formatPrice(priceUsd)}` : ', and CoinGecko reports no current on-chain price'} [EV-PRICE-1].`,
       evidenceIds: ['EV-PRICE-1'],
     });
   } else {
     deterministicStatements.push({
       category: 'price_action',
-      text: `${tAttrs.symbol} is currently priced at $${priceUsd !== null ? formatPrice(priceUsd) : 'N/A'} on Solana; 24-hour pool percentage change was not reported [EV-PRICE-1].`,
+      text:
+        priceUsd !== null
+          ? `${tAttrs.symbol} is currently priced at $${formatPrice(priceUsd)} on Solana; CoinGecko reports no 24-hour price change for its pool [EV-PRICE-1].`
+          : `CoinGecko reports no current on-chain price or 24-hour change for ${tAttrs.symbol} [EV-PRICE-1].`,
       evidenceIds: ['EV-PRICE-1'],
     });
   }
 
   if (items.some((i) => i.id === 'EV-FLOW-1')) {
-    if (netBuy24h !== null && buyVol24h !== null && sellVol24h !== null) {
+    const swaps24h = (buys24h ?? 0) + (sells24h ?? 0);
+    if (buys24h !== null && sells24h !== null && swaps24h === 0) {
+      // A pool with no trades has no order flow to describe; say so instead of calling $0 vs $0 "balanced".
+      deterministicStatements.push({
+        category: 'order_flow',
+        text: `The primary pool recorded no buys or sells in the past 24 hours, so there was no trading flow behind the price [EV-FLOW-1].`,
+        evidenceIds: ['EV-FLOW-1'],
+      });
+    } else if (netBuy24h !== null && buyVol24h !== null && sellVol24h !== null) {
       const flowBias =
         netBuy24h > 0
           ? `net buy pressure of +$${fmtCompact(netBuy24h)}`
@@ -538,27 +543,14 @@ async function buildHoldingIntelligence(
     });
   }
 
-  // Optional LLM refinement strictly locked to evidencePacket
-  let finalStatements = deterministicStatements;
-  let generatedBy: 'llm_verified' | 'deterministic_evidence' = 'deterministic_evidence';
-  let headline =
+  // "Why it moved" is written by fixed rules from the evidence packet; every statement is validated.
+  const finalStatements = deterministicStatements;
+  const generatedBy = 'deterministic_evidence' as const;
+  const headline =
     h24Pct !== null
       ? `${tAttrs.symbol} ${h24Pct >= 0 ? `+${h24Pct.toFixed(2)}%` : `${h24Pct.toFixed(2)}%`} (24h): On-chain flow & liquidity evidence`
       : `${tAttrs.symbol}: On-chain liquidity, holder & narrative evidence`;
-  let validation = validateStructuredStatements(deterministicStatements, evidencePacket);
-
-  if (config.llmConfigured && opts.narrate !== false) {
-    const llmAttempt = await narrateTokenMoveWithLlm(tAttrs.symbol, evidencePacket).catch(() => null);
-    if (llmAttempt && llmAttempt.statements.length >= 2) {
-      const check = validateStructuredStatements(llmAttempt.statements, evidencePacket);
-      if (check.acceptedStatements.length >= 2) {
-        finalStatements = check.acceptedStatements;
-        validation = check;
-        generatedBy = 'llm_verified';
-        if (llmAttempt.headline) headline = llmAttempt.headline;
-      }
-    }
-  }
+  const validation = validateStructuredStatements(deterministicStatements, evidencePacket);
 
   const impostor =
     (

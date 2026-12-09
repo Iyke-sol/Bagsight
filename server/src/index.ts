@@ -15,7 +15,6 @@ const server = app.listen(config.PORT, config.HOST, () => {
       env: config.NODE_ENV,
       coingeckoConfigured: config.coingeckoConfigured,
       databaseConfigured: config.databaseConfigured,
-      llmConfigured: config.llmConfigured,
     },
     'Bagsight backend listening',
   );

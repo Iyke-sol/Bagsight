@@ -45,14 +45,6 @@ services:
       - key: COINGECKO_WS_ENABLED
         value: "false"
 
-      # ---- AI narration (key is secret: enter in the Render dashboard) ----
-      - key: LLM_PROVIDER
-        value: gemini
-      - key: LLM_MODEL
-        value: gemini-3.8-flash
-      - key: LLM_API_KEY
-        sync: false
-
       # ---- Hackathon rule: devnet by default for our own Solana RPC code ----
       - key: SOLANA_CLUSTER
         value: devnet

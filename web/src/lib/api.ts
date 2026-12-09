@@ -1,7 +1,7 @@
 /**
  * Bagsight — Typed Browser API Client
  *
- * All CoinGecko & LLM calls happen strictly on the Node backend under `/api`.
+ * All CoinGecko calls happen strictly on the Node backend under `/api`.
  * Zero API keys or third-party credentials ever exist in browser code.
  */
 
@@ -136,7 +136,6 @@ export interface CitedStatement {
 export interface SystemStatus {
   environment: string;
   coingecko: { configured: boolean; plan: string };
-  llm: { configured: boolean; provider: string | null; model: string | null };
   solana: { cluster: 'devnet' | 'testnet' | 'mainnet-beta' | 'localnet'; customRpc: boolean };
   database: { configured: boolean; reachable: boolean; lastCheckedAt: string | null; message?: string };
   websocket: { enabled: boolean; connected: boolean; trackedTokens: number; fallbackMode: string };
@@ -397,11 +396,11 @@ export const api = {
     }>(`/tokens/search?q=${encodeURIComponent(q)}`),
   getHoldingIntelligence: (address: string) =>
     request<Record<string, unknown>>(`/tokens/${encodeURIComponent(address)}/intelligence`),
-  getAgentSuggestions: () => request<{ suggestions: string[]; llmConfigured: boolean }>('/agent/suggestions'),
+  getAgentSuggestions: () => request<{ suggestions: string[] }>('/agent/suggestions'),
   queryAgent: (body: { question: string; walletAddress?: string; tokenAddress?: string }) =>
     request<{
       mode: string;
-      llmConfigured: boolean;
+      intent: string;
       question: string;
       answerMarkdown: string;
       statements: CitedStatement[];

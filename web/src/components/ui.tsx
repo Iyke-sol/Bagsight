@@ -481,7 +481,7 @@ export function EvidencePill({
 }
 
 /**
- * Minimal inline markdown for LLM/brief text: `**bold**` only, plus a leading "- " bullet marker
+ * Minimal inline markdown for agent and brief text: `**bold**` only, plus a leading "- " bullet marker
  * stripped (statements are already rendered as list rows). Built as React nodes, never as HTML,
  * so model or token-name text can't inject markup.
  */

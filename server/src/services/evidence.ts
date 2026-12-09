@@ -79,7 +79,7 @@ export function sanitizeCausalLanguage(text: string): { sanitized: string; rewri
 }
 
 /**
- * Extracts `[EV-...]` tags from free-form LLM prose, splits into claim paragraphs/sentences,
+ * Extracts `[EV-...]` tags from free-form cited prose, splits into claim paragraphs/sentences,
  * validates every ID against `packet.items`, strips invalid citations, and rejects uncited
  * factual assertions.
  */
