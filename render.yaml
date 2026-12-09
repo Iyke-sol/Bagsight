@@ -14,6 +14,9 @@ services:
   - type: web
     name: bagsight
     runtime: node
+    # Hosting plan. Free sleeps after 15 idle minutes; the paid Starter plan stays running, so
+    # there is no cold start and scheduled briefs and alert checks always run. To upgrade, change
+    # this to `starter`: Render applies it on the next push and starts billing for the service.
     plan: free
     # Dev dependencies (TypeScript, Vite, Prisma CLI) are needed to build and to sync the schema.
     buildCommand: npm ci --include=dev && npm run build
