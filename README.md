@@ -9,7 +9,7 @@ Paste any Solana wallet address and Bagsight tells you two numbers: what the por
 
 ## Try it
 
-Live app: **https://bagsight-fsp6.onrender.com** (while it is on Render's free plan, the first load after an idle period can take about a minute while the server wakes up).
+Live app: **https://bagsight-fsp6.onrender.com**
 
 1. Paste a public Solana wallet address on the Overview page, or open this example wallet directly: [bagsight-fsp6.onrender.com/?wallet=FHpc…7wCT](https://bagsight-fsp6.onrender.com/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT)
 2. Read the headline ("Worth $X on paper. Realistically sellable for $Y.") and open Portfolio to see which holdings have no exit liquidity and which look like copycat tokens.
@@ -215,12 +215,7 @@ npm run audit:secrets
 
 Render asks for one secret when the Blueprint is created: `COINGECKO_API_KEY`. Enter it in the Render dashboard only. No AI model or AI API key is used; every number and sentence comes from CoinGecko data and fixed rules.
 
-**Hosting plan.** The service is on Render's free plan for now and is moving to the paid **Starter** plan:
-
-- **Free:** the service sleeps after 15 minutes without visitors, so the first request after that takes up to a minute, and scheduled briefs and alert checks run only while it is awake.
-- **Starter:** the service stays running. Pages load without a wake-up delay, and the morning and evening briefs and the 10-minute alert checks run on schedule.
-
-To switch, change `plan: free` to `plan: starter` for the `bagsight` web service in `render.yaml` (or change the instance type in the Render dashboard). The database has its own plan; check Render's current limits for it.
+**Hosting plan.** The web service runs on Render's paid **Starter** plan (`plan: starter` in `render.yaml`). It stays running, so pages load without a wake-up delay, and the morning and evening briefs and the 10-minute alert checks run on schedule. On the free plan the service would sleep after 15 minutes without visitors. The database has its own plan; check Render's current limits for it.
 
 ### Other hosts
 
