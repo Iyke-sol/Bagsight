@@ -9,9 +9,9 @@ Paste any Solana wallet address and Bagsight tells you two numbers: what the por
 
 ## Try it
 
-Live app: **https://bagsight-fsp6.onrender.com**
+Live app: **https://bagsight.vercel.app**
 
-1. Paste a public Solana wallet address on the Overview page, or open this example wallet directly: [bagsight-fsp6.onrender.com/?wallet=FHpc…7wCT](https://bagsight-fsp6.onrender.com/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT)
+1. Paste a public Solana wallet address on the Overview page, or open this example wallet directly: [bagsight.vercel.app/?wallet=FHpc…7wCT](https://bagsight.vercel.app/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT)
 2. Read the headline ("Worth $X on paper. Realistically sellable for $Y.") and open Portfolio to see which holdings have no exit liquidity and which look like copycat tokens.
 3. Click any token to see why it moved, then click an `EV-…` receipt to see the exact CoinGecko data behind the sentence.
 4. Open the Research Agent and ask "What should worry me in this wallet?"
