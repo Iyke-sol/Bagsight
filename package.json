@@ -17,6 +17,6 @@
     "audit:secrets": "node scripts/check-bundle-secrets.mjs"
   },
   "engines": {
-    "node": ">=20.10"
+    "node": "22.x"
   }
 }
