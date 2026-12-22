@@ -11,6 +11,7 @@ import {
 import { classifyWalletBehaviour } from '../src/services/archetype.js';
 import { scrubSecrets } from '../src/lib/logger.js';
 import { createApp } from '../src/app.js';
+import { config } from '../src/config/env.js';
 import { RWA_MANDATORY_DISCLOSURE } from '../src/services/rwaIntelligence.js';
 
 describe('1. Solana Wallet Validation & Secret Rejection', () => {
@@ -324,6 +325,24 @@ describe('5. Backend API Security, Validation & Zero-Dummy-Data Honesty', () => 
       .send({ address: '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1' });
     expect(good.status).toBe(200);
     expect(good.body.valid).toBe(true);
+  });
+
+  it('rejects /api/cron/* without the right secret, and when no secret is configured', async () => {
+    const before = config.CRON_SECRET;
+    try {
+      config.CRON_SECRET = undefined;
+      const unset = await request(app).get('/api/cron/morning').set('Authorization', 'Bearer undefined');
+      expect(unset.status).toBe(401);
+
+      config.CRON_SECRET = 'test-cron-secret-1234567890';
+      expect((await request(app).get('/api/cron/morning')).status).toBe(401);
+      expect((await request(app).get('/api/cron/morning').set('Authorization', 'Bearer wrong')).status).toBe(401);
+      // Right secret passes the check; an unknown job name is then a validation error.
+      const ok = await request(app).get('/api/cron/unknown').set('Authorization', `Bearer ${config.CRON_SECRET}`);
+      expect(ok.status).toBe(400);
+    } finally {
+      config.CRON_SECRET = before;
+    }
   });
 
   it('redacts query secrets from error messages', () => {

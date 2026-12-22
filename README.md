@@ -217,6 +217,17 @@ Render asks for one secret when the Blueprint is created: `COINGECKO_API_KEY`. E
 
 **Hosting plan.** The web service runs on Render's paid **Starter** plan (`plan: starter` in `render.yaml`). It stays running, so pages load without a wake-up delay, and the morning and evening briefs and the 10-minute alert checks run on schedule. On the free plan the service would sleep after 15 minutes without visitors. The database has its own plan; check Render's current limits for it.
 
+### Deploy on Vercel
+
+`vercel.json` serves the web app as static files and runs the Express API as one function (`api/index.mjs`), on the same domain.
+
+1. Import the repo in Vercel. The build settings come from `vercel.json`.
+2. In **Storage**, create a Neon Postgres database and connect it to the project. It sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+3. In **Settings → Environment Variables**, add `COINGECKO_API_KEY`, `SESSION_SECRET` (32+ random characters) and `CRON_SECRET` (16+ random characters). Do not set `NODE_ENV`.
+4. Redeploy to production. The production build also syncs the database schema.
+
+Differences from Render: Vercel Cron generates the briefs (07:00 and 19:00 UTC, within the hour on the Hobby plan). Alerts are checked with each brief instead of every 10 minutes, because Hobby cron jobs run at most once a day. Caches and rate limits are kept per function instance.
+
 ### Other hosts
 
 - Any persistent Node.js `>= 20.10` host works: `npm ci --include=dev && npm run build`, then `npm run db:push --workspace server -- --skip-generate && npm run start --workspace server` with `NODE_ENV=production`, `HOST=0.0.0.0`, `TRUST_PROXY=true` (behind a proxy), `SESSION_SECRET`, `COINGECKO_API_KEY` and `DATABASE_URL`.

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
@@ -26,7 +27,7 @@ import {
   upsertWalletLabel,
 } from '../services/watchlistAlerts.js';
 import { generateMarketBriefing, listStoredBriefings } from '../services/briefings.js';
-import { getWorkerStatus } from '../workers/scheduler.js';
+import { getWorkerStatus, runPeriodicCheck, runScheduledEdition } from '../workers/scheduler.js';
 
 export const apiRouter = Router();
 
@@ -192,6 +193,8 @@ apiRouter.get('/wallets/:address/intelligence', heavyLimiter, async (req, res, n
     }
     const report = await analyzeSolanaWallet(addrParsed.data, { workspaceId: req.workspaceId });
     res.json(report);
+    // A serverless function is frozen once it responds, so background warming cannot finish there.
+    if (config.serverless) return;
     // After responding: warm the holdings a visitor is most likely to open next. Skips tokens
     // with no pool data (their page has little to show) and suspected impostors.
     warmHoldingIntelligence(
@@ -461,7 +464,29 @@ apiRouter.post('/briefings/generate', heavyLimiter, async (req, res, next) => {
   }
 });
 
-// ---- 9. Optional Live Price Tick SSE Stream --------------------------------
+// ---- 9. Scheduled jobs over HTTP (Vercel Cron) ------------------------------
+function isCronRequest(header: string | undefined): boolean {
+  if (!config.CRON_SECRET || !header) return false;
+  const given = crypto.createHash('sha256').update(header).digest();
+  const expected = crypto.createHash('sha256').update(`Bearer ${config.CRON_SECRET}`).digest();
+  return crypto.timingSafeEqual(given, expected);
+}
+
+apiRouter.get('/cron/:edition', async (req, res, next) => {
+  try {
+    if (!isCronRequest(req.header('authorization'))) {
+      res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Not authorized.' } });
+      return;
+    }
+    const edition = z.enum(['morning', 'evening']).parse(req.params.edition);
+    const [briefing, alerts] = await Promise.all([runScheduledEdition(edition), runPeriodicCheck()]);
+    res.status(briefing && alerts ? 200 : 500).json({ edition, briefing, alerts });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ---- 10. Optional Live Price Tick SSE Stream --------------------------------
 apiRouter.get('/stream/prices', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -469,6 +494,11 @@ apiRouter.get('/stream/prices', (req, res) => {
   res.flushHeaders?.();
 
   res.write(`event: status\ndata: ${JSON.stringify(liveStream.status())}\n\n`);
+  // The upstream WebSocket needs a long-running process, so there are no ticks to wait for here.
+  if (config.serverless) {
+    res.end();
+    return;
+  }
 
   const onTick = (tick: unknown) => {
     res.write(`event: tick\ndata: ${JSON.stringify(tick)}\n\n`);

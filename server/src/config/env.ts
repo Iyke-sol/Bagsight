@@ -69,6 +69,15 @@ const EnvSchema = z.object({
   MORNING_BRIEF_CRON: z.string().default('0 7 * * *'),
   EVENING_BRIEF_CRON: z.string().default('0 19 * * *'),
   ALERT_CHECK_CRON: z.string().default('*/10 * * * *'),
+  /**
+   * Shared secret for /api/cron/* (Vercel Cron sends it as `Authorization: Bearer ...`).
+   * Those routes answer 401 to everyone while it is unset.
+   */
+  CRON_SECRET: optionalString.refine((v) => v === undefined || v.length >= 16, {
+    message: 'CRON_SECRET must be at least 16 characters',
+  }),
+  /** Set to "1" by Vercel itself: no long-running process, so no in-process cron or SSE. */
+  VERCEL: optionalString,
   /** Upper bound of personalised briefs generated per scheduled run (API credit guard). */
   MAX_SCHEDULED_WORKSPACE_BRIEFS: z.coerce.number().int().min(0).max(500).default(25),
 
@@ -83,6 +92,7 @@ const EnvSchema = z.object({
 export type AppConfig = z.infer<typeof EnvSchema> & {
   coingeckoConfigured: boolean;
   databaseConfigured: boolean;
+  serverless: boolean;
   solanaRpcUrl: string;
   corsOrigins: string[];
   sessionSecret: string;
@@ -123,6 +133,9 @@ function load(): AppConfig {
     ...env,
     coingeckoConfigured: Boolean(env.COINGECKO_API_KEY),
     databaseConfigured: Boolean(env.DATABASE_URL),
+    serverless: Boolean(env.VERCEL),
+    // Vercel always sits in front of the function, so client IPs come from its proxy header.
+    TRUST_PROXY: env.TRUST_PROXY || Boolean(env.VERCEL),
     solanaRpcUrl: env.SOLANA_RPC_URL ?? SOLANA_RPC_PRESETS[env.SOLANA_CLUSTER],
     corsOrigins: env.CORS_ORIGINS.split(',')
       .map((o) => o.trim())

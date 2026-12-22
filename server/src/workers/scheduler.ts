@@ -12,7 +12,13 @@ import { coingeckoService } from '../services/coingecko/client.js';
  * - Morning Brief generation (`MORNING_BRIEF_CRON`)
  * - Evening Brief generation (`EVENING_BRIEF_CRON`)
  * - Watchlist & Alert evaluation + Global Market cache refresh (`ALERT_CHECK_CRON`)
+ *
+ * On Vercel there is no long-running process, so node-cron is not started. Vercel Cron calls
+ * /api/cron/morning and /api/cron/evening instead (see vercel.json), and each run also checks
+ * alerts, because the Hobby plan allows a cron job to run only once a day.
  */
+
+const SERVERLESS_ALERT_SCHEDULE = 'with each brief';
 
 const tasks: ScheduledTask[] = [];
 const jobTelemetry = {
@@ -22,8 +28,9 @@ const jobTelemetry = {
   lastAlertTriggeredCount: 0,
 };
 
-async function runScheduledEdition(edition: 'morning' | 'evening') {
-  if (!config.coingeckoConfigured) return;
+/** Returns whether the run succeeded, so the cron route can report failures. */
+export async function runScheduledEdition(edition: 'morning' | 'evening'): Promise<boolean> {
+  if (!config.coingeckoConfigured) return false;
   try {
     // 1. Global market brief
     await generateMarketBriefing({ edition });
@@ -52,13 +59,15 @@ async function runScheduledEdition(edition: 'morning' | 'evening') {
     if (edition === 'morning') jobTelemetry.morningBriefLastRunAt = new Date().toISOString();
     else jobTelemetry.eveningBriefLastRunAt = new Date().toISOString();
     logger.info({ edition }, 'Scheduled market briefing generated');
+    return true;
   } catch (err) {
     logger.warn({ edition, reason: (err as Error).message }, 'Scheduled briefing run failed');
+    return false;
   }
 }
 
-async function runPeriodicCheck() {
-  if (!config.coingeckoConfigured) return;
+export async function runPeriodicCheck(): Promise<boolean> {
+  if (!config.coingeckoConfigured) return false;
   try {
     // Warm global macro cache
     await coingeckoService.getGlobalMarket().catch(() => null);
@@ -66,8 +75,10 @@ async function runPeriodicCheck() {
     const res = await evaluateActiveAlerts().catch(() => ({ checkedRules: 0, triggeredCount: 0 }));
     jobTelemetry.alertCheckLastRunAt = new Date().toISOString();
     jobTelemetry.lastAlertTriggeredCount = res.triggeredCount;
+    return true;
   } catch (err) {
     logger.warn({ reason: (err as Error).message }, 'Periodic alert/cache worker failed');
+    return false;
   }
 }
 
@@ -99,14 +110,17 @@ export function stopBackgroundWorkers() {
 
 export function getWorkerStatus() {
   return {
-    enabled: config.JOBS_ENABLED,
-    activeJobs: tasks.length,
-    timezone: config.BRIEF_TIMEZONE,
-    schedules: {
-      morningBrief: config.MORNING_BRIEF_CRON,
-      eveningBrief: config.EVENING_BRIEF_CRON,
-      alertAndCacheRefresh: config.ALERT_CHECK_CRON,
-    },
+    enabled: config.serverless ? Boolean(config.CRON_SECRET) : config.JOBS_ENABLED,
+    activeJobs: config.serverless ? (config.CRON_SECRET ? 2 : 0) : tasks.length,
+    // Vercel Cron runs in UTC, with the times set in vercel.json.
+    timezone: config.serverless ? 'UTC' : config.BRIEF_TIMEZONE,
+    schedules: config.serverless
+      ? { morningBrief: '0 7 * * *', eveningBrief: '0 19 * * *', alertAndCacheRefresh: SERVERLESS_ALERT_SCHEDULE }
+      : {
+          morningBrief: config.MORNING_BRIEF_CRON,
+          eveningBrief: config.EVENING_BRIEF_CRON,
+          alertAndCacheRefresh: config.ALERT_CHECK_CRON,
+        },
     telemetry: jobTelemetry,
   };
 }

@@ -21,6 +21,7 @@ export const logger = pino({
       'config.COINGECKO_API_KEY',
       'config.DATABASE_URL',
       'config.SESSION_SECRET',
+      'config.CRON_SECRET',
     ],
     censor: '[redacted]',
   },
@@ -30,7 +31,7 @@ export const logger = pino({
 const SECRET_PATTERNS: RegExp[] = [];
 function buildPatterns() {
   if (SECRET_PATTERNS.length) return SECRET_PATTERNS;
-  for (const v of [config.COINGECKO_API_KEY, config.SESSION_SECRET, config.DATABASE_URL]) {
+  for (const v of [config.COINGECKO_API_KEY, config.SESSION_SECRET, config.DATABASE_URL, config.CRON_SECRET]) {
     if (v && v.length >= 8) SECRET_PATTERNS.push(new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'));
   }
   return SECRET_PATTERNS;

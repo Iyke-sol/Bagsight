@@ -35,3 +35,6 @@ Thumbs.db
 
 # test output
 coverage/
+
+# Vercel CLI
+.vercel/
