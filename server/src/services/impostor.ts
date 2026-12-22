@@ -115,10 +115,11 @@ export async function searchSolanaTokensBySymbol(query: string): Promise<SearchT
 export async function detectImpostors(
   candidates: ImpostorCandidate[],
   maxChecks = 8,
+  search: (symbol: string) => Promise<SearchToken[]> = searchSolanaTokensBySymbol,
 ): Promise<Map<string, ImpostorAssessment>> {
   const toCheck = candidates.filter((c) => !c.coinId && c.symbol?.trim()).slice(0, maxChecks);
   const out = new Map<string, ImpostorAssessment>();
-  const settled = await Promise.allSettled(toCheck.map((c) => searchSolanaTokensBySymbol(c.symbol!.trim())));
+  const settled = await Promise.allSettled(toCheck.map((c) => search(c.symbol!.trim())));
   settled.forEach((r, i) => {
     const c = toCheck[i]!;
     if (r.status !== 'fulfilled') {

@@ -1,4 +1,4 @@
-import { detectImpostors, type ImpostorAssessment } from './impostor.js';
+import { detectImpostors, type ImpostorAssessment, searchSolanaTokensBySymbol } from './impostor.js';
 import crypto from 'node:crypto';
 import { coingeckoService } from './coingecko/client.js';
 import { liveStream } from './coingecko/ws.js';
@@ -197,26 +197,31 @@ function extractPoolDepthFromResource(
   };
 }
 
+/** Holdings used for the 7-day curve, and unlisted holdings checked for look-alikes. */
+const CURVE_HOLDINGS = 4;
+const MAX_IMPOSTOR_CHECKS = 8;
+
 export async function analyzeSolanaWallet(
   walletAddress: string,
   opts: { workspaceId?: string } = {},
 ): Promise<WalletIntelligenceReport> {
   const endpointNotes: string[] = [];
 
-  const withSubqueryBudget = <T>(p: Promise<T>, label: string, ms = 9000): Promise<T | null> =>
-    Promise.race([
-      p,
-      new Promise<null>((resolve) =>
-        setTimeout(() => {
-          endpointNotes.push(`${label} timed out on large wallet history (> ${ms / 1000}s); balances & pool depth remain complete.`);
-          resolve(null);
-        }, ms),
-      ),
-    ]);
+  const withSubqueryBudget = <T>(p: Promise<T>, label: string, ms = 9000): Promise<T | null> => {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        endpointNotes.push(`${label} timed out on large wallet history (> ${ms / 1000}s); balances & pool depth remain complete.`);
+        resolve(null);
+      }, ms);
+    });
+    // Without clearing, a call that succeeded would still be reported as timed out later on.
+    return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+  };
 
-  // 1. Fetch core wallet datasets in parallel
-  const [balancesRes, pnlSettled, tradesSettled, transfersSettled] = await Promise.all([
-    coingeckoService.getWalletBalances(walletAddress, { perPage: 100 }),
+  // 1. Start the core wallet datasets in parallel. Only balances are needed to begin the token
+  // lookups below, so the (often slower) history calls are awaited further down.
+  const historyPromise = Promise.all([
     withSubqueryBudget(
       coingeckoService.getWalletPnl(walletAddress).catch((err) => {
         endpointNotes.push(`Wallet PnL endpoint note: ${(err as Error).message}`);
@@ -239,20 +244,22 @@ export async function analyzeSolanaWallet(
       'Wallet transfers',
     ),
   ]);
+  const balancesRes = await coingeckoService.getWalletBalances(walletAddress, { perPage: 100 });
 
   const balAttrs = balancesRes.data.data.attributes;
   const rawBalances = balAttrs.balances ?? [];
   const solNetworkMeta = balAttrs.networks?.find((n) => n.network === 'solana');
 
   // Optional custom label from PostgreSQL if configured
-  let customLabel: string | null = null;
-  if (config.databaseConfigured && opts.workspaceId) {
+  const loadCustomLabel = async (): Promise<string | null> => {
+    if (!config.databaseConfigured || !opts.workspaceId) return null;
+    let label: string | null = null;
     try {
       const prisma = getPrisma();
       const profile = await prisma.walletProfile.findUnique({
         where: { workspaceId_address: { workspaceId: opts.workspaceId, address: walletAddress } },
       });
-      customLabel = profile?.label ?? null;
+      label = profile?.label ?? null;
       // Record active wallet on workspace for personalized scheduled briefings
       await prisma.workspace.upsert({
         where: { id: opts.workspaceId },
@@ -262,31 +269,40 @@ export async function analyzeSolanaWallet(
     } catch {
       // Non-fatal if DB schema hasn't been pushed yet
     }
-  }
+    return label;
+  };
+  const customLabelPromise = loadCustomLabel();
 
-  // 2. Map per-token PnL stats by address
-  const pnlAttrs = pnlSettled?.data?.data?.attributes ?? null;
-  const pnlByMint = new Map<string, WalletPnlTokenStat>();
-  for (const st of pnlAttrs?.token_stats ?? []) {
-    pnlByMint.set(st.address, st);
-  }
+  // 2. Shared requests: started early (end of step 3) while the wallet history is still loading,
+  // then reused by steps 4b and 5, which make the final selection.
+  const symbolSearches = new Map<string, ReturnType<typeof searchSolanaTokensBySymbol>>();
+  const searchSymbol = (symbol: string) => {
+    let p = symbolSearches.get(symbol);
+    if (!p) {
+      p = searchSolanaTokensBySymbol(symbol);
+      p.catch(() => undefined); // handled where it is awaited; avoids an unhandled rejection
+      symbolSearches.set(symbol, p);
+    }
+    return p;
+  };
+  const candleRequests = new Map<string, ReturnType<typeof coingeckoService.getTokenOhlcv>>();
+  const getCurveCandles = (mint: string) => {
+    let p = candleRequests.get(mint);
+    if (!p) {
+      p = coingeckoService.getTokenOhlcv(mint, 'hour', { aggregate: '4', limit: 42 });
+      p.catch(() => undefined);
+      candleRequests.set(mint, p);
+    }
+    return p;
+  };
 
   // 3. Enrich top 50 holdings with multi-token metadata + top pool composition
   const lookupMints = rawBalances.slice(0, 50).map(normalizeLookupMint);
-  const multiTokens = await coingeckoService.getMultiTokensWithPools(lookupMints).catch(() => ({
+  const multiTokensPromise = coingeckoService.getMultiTokensWithPools(lookupMints).catch(() => ({
     tokens: [],
     included: [],
     fetchedAt: balancesRes.fetchedAt,
   }));
-
-  const tokenMetaByMint = new Map<string, (typeof multiTokens.tokens)[number]>();
-  for (const t of multiTokens.tokens) {
-    tokenMetaByMint.set(t.attributes.address, t);
-  }
-  const includedPoolById = new Map<string, IncludedResource>();
-  for (const inc of multiTokens.included) {
-    if (inc.type === 'pool') includedPoolById.set(inc.id, inc);
-  }
 
   // Subscribe active mints to optional live stream
   liveStream.trackSolanaTokens(lookupMints.slice(0, 30));
@@ -298,7 +314,7 @@ export async function analyzeSolanaWallet(
     .filter((b) => (toNum(b.value_usd) ?? 0) >= 25);
 
   const extraPoolsByMint = new Map<string, DiscoveredPoolDepth[]>();
-  await Promise.allSettled(
+  const deepPoolsPromise = Promise.allSettled(
     topHoldingsForDeepPools.map(async (b) => {
       const mint = normalizeLookupMint(b);
       const poolsRes = await coingeckoService.getTopPoolsByToken(mint);
@@ -310,6 +326,52 @@ export async function analyzeSolanaWallet(
       extraPoolsByMint.set(mint, list);
     }),
   );
+
+  // Token prices are known once the metadata arrives, so the largest holdings can be picked here
+  // without waiting for the wallet history.
+  const earlyLookupsPromise = multiTokensPromise.then((multi) => {
+    const metaByMint = new Map(multi.tokens.map((t) => [t.attributes.address, t.attributes]));
+    const largest = rawBalances
+      .map((b) => {
+        const mint = normalizeLookupMint(b);
+        const meta = metaByMint.get(mint);
+        const price = toNum(b.price_usd) ?? toNum(meta?.price_usd);
+        return {
+          mint,
+          symbol: (b.symbol || meta?.symbol || '').trim(),
+          coinId: b.coingecko_coin_id ?? meta?.coingecko_coin_id ?? null,
+          valueUsd: price !== null ? parseBalanceQuantity(b) * price : (toNum(b.value_usd) ?? 0),
+        };
+      })
+      .filter((h) => h.valueUsd > 0)
+      .sort((a, b) => b.valueUsd - a.valueUsd);
+    for (const h of largest.slice(0, CURVE_HOLDINGS)) void getCurveCandles(h.mint);
+    for (const h of largest.filter((x) => !x.coinId && x.symbol).slice(0, MAX_IMPOSTOR_CHECKS)) void searchSymbol(h.symbol);
+  });
+
+  const [multiTokens, [pnlSettled, tradesSettled, transfersSettled], customLabel] = await Promise.all([
+    multiTokensPromise,
+    historyPromise,
+    customLabelPromise,
+    deepPoolsPromise,
+    earlyLookupsPromise,
+  ]);
+
+  const tokenMetaByMint = new Map<string, (typeof multiTokens.tokens)[number]>();
+  for (const t of multiTokens.tokens) {
+    tokenMetaByMint.set(t.attributes.address, t);
+  }
+  const includedPoolById = new Map<string, IncludedResource>();
+  for (const inc of multiTokens.included) {
+    if (inc.type === 'pool') includedPoolById.set(inc.id, inc);
+  }
+
+  // Per-token PnL stats by address
+  const pnlAttrs = pnlSettled?.data?.data?.attributes ?? null;
+  const pnlByMint = new Map<string, WalletPnlTokenStat>();
+  for (const st of pnlAttrs?.token_stats ?? []) {
+    pnlByMint.set(st.address, st);
+  }
 
   // 4. Compute per-holding valuation + liquidation analysis
   const preliminaryHoldings: Array<Omit<EnrichedHolding, 'portfolioWeightPct' | 'impostor'>> = [];
@@ -429,15 +491,15 @@ export async function analyzeSolanaWallet(
         coinId: h.coinId,
         poolTvlUsd: h.liquidation.totalPoolTvlUsd,
       })),
+    MAX_IMPOSTOR_CHECKS,
+    searchSymbol,
   ).catch(() => new Map<string, ImpostorAssessment>());
   for (const h of holdings) h.impostor = impostorFlags.get(h.address) ?? null;
 
   // 5. Build real 7-day constant-holdings performance curve from OHLCV of top 4 holdings
-  const topForCurve = holdings.filter((h) => (h.paperValueUsd ?? 0) > 0).slice(0, 4);
+  const topForCurve = holdings.filter((h) => (h.paperValueUsd ?? 0) > 0).slice(0, CURVE_HOLDINGS);
 
-  const ohlcvSettled = await Promise.allSettled(
-    topForCurve.map((h) => coingeckoService.getTokenOhlcv(h.lookupMint, 'hour', { aggregate: '4', limit: 42 })),
-  );
+  const ohlcvSettled = await Promise.allSettled(topForCurve.map((h) => getCurveCandles(h.lookupMint)));
 
   // Candles per top holding, oldest first. Holdings whose OHLCV failed or came back empty
   // are held flat at today's paper value instead of silently dropping out of the curve.
